@@ -2,6 +2,12 @@
 
 Aplicación local de caja para Windows. Registra ventas, consulta el historial por producto y fecha, revisa el resumen y crea respaldos de la base de datos.
 
+## Instalar en Windows
+
+Descarga el [instalador de Sistema Tienda](https://github.com/Santiagovc16/sistema_tienda/releases/latest/download/SistemaTienda-Instalador-x64.exe), ábrelo y sigue el asistente en español. El programa queda disponible en Inicio y puedes agregar un acceso directo al escritorio. La instalación funciona en Windows 10 y 11 de 64 bits y se realiza por usuario.
+
+Para actualizar, ejecuta el instalador de la nueva versión. Para quitar el programa, busca **Sistema Tienda** en las aplicaciones instaladas de Windows. El historial se conserva en el perfil del usuario.
+
 ## Abrir desde el código
 
 Ejecuta estos comandos en PowerShell desde la raíz del repositorio.
@@ -28,11 +34,13 @@ Puedes usar fechas de Excel, texto `día/mes/año` o fechas ISO. El precio y la 
 
 La base de datos se guarda en `%LOCALAPPDATA%\SistemaTienda\ventas.sqlite3`. Si existe un historial antiguo en `datos/ventas.json` junto al código o junto al ejecutable, el programa lo incorpora una vez y conserva el archivo original. **Crear respaldo** guarda una copia en la ubicación que elijas.
 
-## Crear un ejecutable portátil
+## Compilar el instalador
+
+Instala [Inno Setup 6 o 7](https://jrsoftware.org/inno-setup/downloads) y prepara el entorno de Python como se indica arriba.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install pyinstaller==6.22.3
-.\.venv\Scripts\python.exe -m PyInstaller --onefile --windowed --name SistemaTienda --collect-data customtkinter app_visual.py
+.\instalador\compilar.ps1 -Python .\.venv\Scripts\python.exe -Version 1.0.0
 ```
 
-El archivo se genera en `dist\SistemaTienda.exe`.
+El instalador y su suma SHA-256 se generan en `dist\`. Al subir una etiqueta con el formato `v1.0.0`, GitHub Actions compila, prueba la instalación y publica ambos archivos en Releases.

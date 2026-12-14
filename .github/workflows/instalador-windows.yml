@@ -1,0 +1,74 @@
+name: Instalador de Windows
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: write
+
+jobs:
+  publicar:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          architecture: x64
+
+      - name: Preparar herramientas
+        shell: pwsh
+        run: |
+          python -m pip install -r requirements.txt pyinstaller==6.22.3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          choco install innosetup --version=6.7.1 --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Compilar instalador
+        shell: pwsh
+        run: .\instalador\compilar.ps1 -Version $env:GITHUB_REF_NAME.Substring(1)
+
+      - name: Probar instalación y desinstalación
+        shell: pwsh
+        run: |
+          $paquete = (Resolve-Path -LiteralPath '.\dist\SistemaTienda-Instalador-x64.exe').Path
+          $destino = Join-Path $env:RUNNER_TEMP 'SistemaTienda-prueba'
+          $argumentos = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/DIR="' + $destino + '"'))
+          $setup = Start-Process -FilePath $paquete -ArgumentList $argumentos -Wait -PassThru -WindowStyle Hidden
+          if ($setup.ExitCode -ne 0) { throw "Error del instalador ($($setup.ExitCode))." }
+
+          $aplicacion = Join-Path $destino 'SistemaTienda.exe'
+          $acceso = Join-Path ([Environment]::GetFolderPath('Programs')) 'Sistema Tienda.lnk'
+          $desinstalador = Join-Path $destino 'unins000.exe'
+          foreach ($archivo in @($aplicacion, $acceso, $desinstalador)) {
+            if (-not (Test-Path -LiteralPath $archivo -PathType Leaf)) { throw "Falta $archivo." }
+          }
+          if ((Get-Item -LiteralPath $aplicacion).VersionInfo.ProductVersion -ne $env:GITHUB_REF_NAME.Substring(1)) {
+            throw 'La versión del programa instalado no coincide con la etiqueta.'
+          }
+
+          $uninstall = Start-Process -FilePath $desinstalador -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru -WindowStyle Hidden
+          if ($uninstall.ExitCode -ne 0 -or (Test-Path -LiteralPath $aplicacion) -or (Test-Path -LiteralPath $acceso)) {
+            throw 'La desinstalación no retiró el programa y su acceso directo.'
+          }
+
+      - name: Publicar instalación para Windows x64
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notas = @'
+          Ejecuta `SistemaTienda-Instalador-x64.exe` en Windows 10 u 11 de 64 bits y sigue el asistente en español. El instalador crea un acceso desde Inicio. También puedes crear un acceso en el escritorio.
+
+          Las ventas se guardan en el perfil del usuario y se conservan al actualizar o desinstalar el programa.
+          '@
+          gh release create $env:GITHUB_REF_NAME `
+            'dist/SistemaTienda-Instalador-x64.exe' 'dist/SistemaTienda-Instalador-x64.exe.sha256' `
+            --verify-tag --title "Sistema Tienda $env:GITHUB_REF_NAME" --notes $notas
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

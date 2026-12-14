@@ -1,6 +1,8 @@
 ﻿from collections import Counter
 from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
+import sys
+from pathlib import Path
 from tkinter import Canvas, Frame, Misc, StringVar, filedialog, messagebox, ttk
 from unicodedata import combining, normalize
 
@@ -34,6 +36,9 @@ class TiendaApp(ctk.CTk):
         ctk.set_appearance_mode("light")
         super().__init__(fg_color=FONDO)
         self.title("Sistema Tienda")
+        icono = Path(__file__).resolve().parent / "recursos" / "SistemaTienda.ico"
+        if sys.platform == "win32" and icono.is_file():
+            self.iconbitmap(str(icono))
         self.geometry("1130x730")
         self.minsize(875, 610)
         self.grid_columnconfigure(1, weight=1)
