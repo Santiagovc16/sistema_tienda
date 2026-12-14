@@ -37,7 +37,7 @@ class TiendaApp(ctk.CTk):
         self.tienda = tienda if tienda is not None else GestorVentas()
         ctk.set_appearance_mode(TEMAS[self._leer_tema()])
         super().__init__(fg_color=FONDO)
-        self.title("Sistema Tienda v1.9.0")
+        self.title("Sistema Tienda v1.10.0")
         archivo_icono = Path(__file__).resolve().parent / "recursos" / "SistemaTienda.ico"
         if sys.platform == "win32" and archivo_icono.is_file():
             self.iconbitmap(default=str(archivo_icono))
@@ -49,6 +49,7 @@ class TiendaApp(ctk.CTk):
         self.pantalla = ""
         self.pagina = 0
         self._busqueda_pendiente = None
+        self._foco_pendiente = None
         self._historial = []
         self._ventas_en_pagina = {}
         self._precios_recientes = {}
@@ -109,6 +110,7 @@ class TiendaApp(ctk.CTk):
         self._texto(barra, "Datos locales", 11, SUAVE, negrita=True, height=20).grid(row=0, column=1, sticky="e", padx=(8, 0))
         for tecla, vista in (("F2", "Caja"), ("F3", "Historial"), ("F4", "Resumen"), ("F5", "Inventario"), ("F6", "Cierre de caja")):
             self.bind(f"<{tecla}>", lambda evento, nombre=vista: self.abrir(nombre))
+        self.bind("<Control-f>", self._ir_a_busqueda)
         self.inventario.leer_preferencias(buscar_descargas=tienda is None)
         self.abrir("Caja")
         self._sondeo_inventario = self.after(2000, self._sondear_inventario)
@@ -155,7 +157,26 @@ class TiendaApp(ctk.CTk):
 
     def destroy(self):
         self.after_cancel(self._sondeo_inventario)
+        if self._busqueda_pendiente is not None:
+            self.after_cancel(self._busqueda_pendiente)
+        if self._foco_pendiente is not None:
+            self.after_cancel(self._foco_pendiente)
+        self.inventario.detener()
         super().destroy()
+
+    def _ir_a_busqueda(self, _):
+        if self.pantalla == "Inventario":
+            self.inventario.enfocar_busqueda()
+            return "break"
+        if self.pantalla == "Historial":
+            self.entrada_buscar_historial.focus_set()
+            self.entrada_buscar_historial.select_range(0, "end")
+            return "break"
+        return None
+
+    def _dar_foco(self, entrada):
+        self._foco_pendiente = None
+        entrada.focus_set()
 
     @staticmethod
     def _texto(padre, texto, tamaño=14, color=TEXTO, negrita=False, **opciones):
@@ -198,7 +219,7 @@ class TiendaApp(ctk.CTk):
         ctk.CTkLabel(marca, text="", width=36, height=36, image=icono("Tienda", tamaño=21), fg_color=ACENTO_FONDO,
                      corner_radius=10).grid(row=0, column=0, rowspan=2)
         self._texto(marca, "Sistema Tienda", 15, negrita=True).grid(row=0, column=1, sticky="sw", padx=(9, 0))
-        self._texto(marca, "v1.9.0", 11, SUAVE, height=13).grid(row=1, column=1, sticky="nw", padx=(9, 0))
+        self._texto(marca, "v1.10.0", 11, SUAVE, height=13).grid(row=1, column=1, sticky="nw", padx=(9, 0))
         ctk.CTkFrame(lateral, height=1, fg_color=BORDE).grid(row=1, column=0, sticky="ew", padx=15, pady=(0, 9))
         for fila, (nombre, tecla) in enumerate((
             ("Caja", "F2"), ("Inventario", "F5"), ("Historial", "F3"), ("Resumen", "F4"), ("Cierre de caja", "F6"),
@@ -344,9 +365,10 @@ class TiendaApp(ctk.CTk):
 
         self.buscar = StringVar(self)
         self.buscar.trace_add("write", self._programar_busqueda)
-        self._texto(herramientas, "Producto o número de venta", 12, negrita=True).grid(row=0, column=0, sticky="w")
-        entrada = self._entrada(herramientas, self.buscar, "Ejemplo Café o #42")
-        entrada.grid(row=1, column=0, sticky="ew", padx=(0, 10), pady=(3, 0))
+        self._texto(herramientas, "Producto o #venta · Ctrl+F", 12, negrita=True).grid(row=0, column=0, sticky="w")
+        self.entrada_buscar_historial = self._entrada(herramientas, self.buscar, "Ejemplo Café o #42")
+        self.entrada_buscar_historial.grid(row=1, column=0, sticky="ew", padx=(0, 10), pady=(3, 0))
+        self.entrada_buscar_historial.bind("<Return>", lambda _: self._recargar_historial())
         self._texto(herramientas, "Período", 12, negrita=True).grid(row=0, column=1, sticky="w")
         self.periodo_historial = self._periodos(herramientas, "Todo", self._recargar_historial)
         self.periodo_historial.grid(row=1, column=1, sticky="e", pady=(3, 0))
@@ -429,6 +451,9 @@ class TiendaApp(ctk.CTk):
         }
         if nombre != self.pantalla:
             self._estado("")
+        if self._foco_pendiente is not None:
+            self.after_cancel(self._foco_pendiente)
+            self._foco_pendiente = None
         self.pantalla = nombre
         self.vistas[nombre].lift()
         self.titulo.configure(text=textos[nombre][0])
@@ -442,12 +467,12 @@ class TiendaApp(ctk.CTk):
         if nombre == "Caja":
             self._cargar_precios()
             self._cargar_hoy()
-            self.after_idle(self.entry_producto.focus_set)
+            self._foco_pendiente = self.after_idle(self._dar_foco, self.entry_producto)
         elif nombre == "Historial":
             self._recargar_historial()
         elif nombre == "Inventario":
             self.inventario.sondear()
-            self.after_idle(self.inventario.entrada_buscar.focus_set)
+            self._foco_pendiente = self.after_idle(self._dar_foco, self.inventario.entrada_buscar)
         elif nombre == "Cierre de caja":
             self.cierre_caja.actualizar()
         else:

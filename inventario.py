@@ -1,4 +1,5 @@
 import json
+from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
@@ -52,6 +53,32 @@ class CatalogoInventario:
     hoja: str
     sello: tuple
     productos: tuple
+
+
+class IndiceInventario:
+    def __init__(self, productos):
+        self._filas = [(producto, texto_busqueda(producto.nombre)) for producto in productos]
+        repetidos = Counter(clave for _, clave in self._filas)
+        self.nombres = {
+            p.fila: f"{p.nombre} · fila {p.fila}" if repetidos[clave] > 1 else p.nombre for p, clave in self._filas
+        }
+
+    def filtrar(self, consulta, existencias, pendientes=None):
+        palabras = texto_busqueda(consulta).split()
+        resultado = []
+        for producto, clave in self._filas:
+            if pendientes is not None and producto.fila not in pendientes:
+                continue
+            cantidad = producto.cantidad
+            if existencias == "Agotadas" and cantidad != 0:
+                continue
+            if existencias == "Sin dato" and cantidad is not None:
+                continue
+            if existencias == "5 o menos" and (cantidad is None or cantidad > 5):
+                continue
+            if all(palabra in clave for palabra in palabras):
+                resultado.append(producto.fila)
+        return resultado
 
 
 def es_diurno(momento):
@@ -123,13 +150,22 @@ def _detectar_columnas(fila):
 
 
 def _obtener_productos(hoja, archivo):
-    filas = enumerate(hoja.iter_rows(), 1)
-    encabezados = next((fila for _, fila in filas if any(celda.value is not None for celda in fila)), ())
+    # Las dimensiones guardadas por Excel pueden abarcar filas enteras sin datos.
+    hoja.reset_dimensions()
+    filas = hoja.iter_rows(min_row=1)
+    try:
+        inicio, encabezados = next(((num, fila) for num, fila in enumerate(filas, 1) if any(celda.value is not None for celda in fila)), (0, ()))
+    finally:
+        filas.close()
     columnas = _detectar_columnas(encabezados)
     if columnas is None:
         return None
+    izquierda = min(columnas.values())
+    derecha = max(columnas.values())
+    columnas = {campo: posicion - izquierda for campo, posicion in columnas.items()}
+    filas = hoja.iter_rows(min_row=inicio + 1, min_col=izquierda + 1, max_col=derecha + 1)
     productos = []
-    for fila, celdas in filas:
+    for fila, celdas in enumerate(filas, inicio + 1):
         producto = celdas[columnas["producto"]]
         if producto.value is None or producto.data_type in ("f", "e"):
             continue

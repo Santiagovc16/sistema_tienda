@@ -9,7 +9,7 @@ from pathlib import Path
 from openpyxl import Workbook
 
 from gestor_ventas import ErrorDatos, GestorVentas
-from inventario import RUTA_INVENTARIO, TARIFA_CONFIRMADA, leer_inventario, precio_para_caja
+from inventario import IndiceInventario, RUTA_INVENTARIO, TARIFA_CONFIRMADA, leer_inventario, precio_para_caja
 
 
 class InventarioTest(unittest.TestCase):
@@ -54,6 +54,31 @@ class InventarioTest(unittest.TestCase):
         self.assertIsNone(cafe.dia)
         self.assertTrue(pan.noche_invalida)
         self.assertEqual(hashlib.sha256(self.archivo.read_bytes()).digest(), huella)
+
+    def test_busqueda_por_palabras_y_filtros_de_existencias(self):
+        self.guardar_excel()
+        productos = leer_inventario(self.archivo).productos
+        indice = IndiceInventario(productos)
+        self.assertEqual(indice.filtrar("  CAFE ", "Todas"), [productos[4].fila])
+        self.assertEqual(indice.filtrar("veza cer", "Todas"), [productos[0].fila])
+        self.assertEqual(indice.filtrar("AGUA", "Todas"), [p.fila for p in productos[1:3]])
+        self.assertEqual(indice.filtrar("agua", "Agotadas"), [productos[2].fila])
+        self.assertEqual(indice.filtrar("agua", "Sin dato"), [productos[1].fila])
+        self.assertEqual(indice.filtrar("agua", "Todas", {productos[2].fila}), [productos[2].fila])
+        self.assertIn(f"fila {productos[2].fila}", indice.nombres[productos[2].fila])
+
+    def test_lee_columnas_desplazadas_y_omite_el_area_auxiliar(self):
+        libro = Workbook()
+        hoja = libro.active
+        hoja["G3"], hoja["F3"], hoja["J3"], hoja["D3"] = "Precio venta", "Cantidad", "Noche", "Producto"
+        hoja["G7"], hoja["F7"], hoja["J7"], hoja["D7"] = 2500, 4, 3000, "Café molido"
+        hoja["XFD7"] = "dato auxiliar"
+        hoja["A9"] = "texto posterior fuera del catálogo"
+        libro.save(self.archivo)
+        libro.close()
+        producto, = leer_inventario(self.archivo).productos
+        self.assertEqual((producto.fila, producto.nombre, producto.cantidad, producto.dia, producto.noche),
+                         (7, "Café molido", 4, 250000, 300000))
 
     def test_cambio_de_horario_y_aprobacion_por_precio(self):
         self.guardar_excel()

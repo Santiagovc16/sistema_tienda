@@ -25,7 +25,8 @@ En **Apariencia**, al pie del menú lateral, puedes elegir **Claro** u **Oscuro*
 ## Consultar inventario y vender
 
 - Abre **Inventario** con `F5`. Usa **Cargar Excel** para seleccionar `INVENTARIO1.1.xlsx` u otro `.xlsx` con los encabezados **Producto**, **Cantidad**, **Precio venta** y **Noche**. El programa busca el archivo inicial en Descargas y recuerda la ubicación elegida.
-- Busca por nombre para ver existencias y los dos precios. El guion indica un dato ausente o inválido. La columna **SIX** se ignora. El programa detecta cambios al guardar en Excel. También puedes pulsar **Actualizar**.
+- Busca por una o varias palabras del nombre, en cualquier orden. Usa `Ctrl+F` para enfocar la búsqueda, `Enter` para seleccionar el primer resultado y `Esc` para limpiar. **Anterior** y **Siguiente** recorren los resultados de 60 en 60.
+- El guion indica un dato ausente o inválido. La columna **SIX** se ignora. Al guardar en Excel, la aplicación vuelve a leerlo en segundo plano y actualiza las existencias y precios. También puedes pulsar **Actualizar**.
 - En **Existencias** puedes filtrar los productos agotados, los que tienen cinco unidades o menos y los que necesitan un dato de cantidad.
 - La tarifa diurna aplica desde las 9:00 a. m. hasta antes de las 9:00 p. m. según el reloj del computador. Durante la noche, una celda vacía o con cero mantiene el precio normal. Si hay un valor positivo en **Noche**, selecciónalo y usa **Revisar noche** después de comprobar que es el precio de una unidad. Un cambio del precio en Excel vuelve a dejarlo pendiente. Los productos con precio diurno ausente requieren corregir el Excel para venderlos desde Inventario.
 - Selecciona un producto, indica la cantidad y pulsa **Agregar a venta**. En **Ver venta** revisa los importes y registra el conjunto en una operación. Puedes buscar tus operaciones en el historial por número, por ejemplo `#42`. Una tarifa nocturna pendiente debe validarse antes de registrar ese producto desde Inventario durante la noche.
@@ -80,7 +81,7 @@ Instala [Inno Setup 6 o 7](https://jrsoftware.org/inno-setup/downloads) y prepar
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install pyinstaller==6.22.3
-.\instalador\compilar.ps1 -Python .\.venv\Scripts\python.exe -Version 1.9.0
+.\instalador\compilar.ps1 -Python .\.venv\Scripts\python.exe -Version 1.10.0
 ```
 
 El instalador y su suma SHA-256 se generan en `dist\`. Al subir una etiqueta con el formato `v1.0.0`, GitHub Actions compila, prueba la instalación y publica ambos archivos en Releases. También puedes ejecutar el flujo **Instalador de Windows** manualmente con una etiqueta existente.
