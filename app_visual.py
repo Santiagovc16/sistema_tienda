@@ -7,6 +7,7 @@ from tkinter import Canvas, Frame, Misc, StringVar, filedialog, messagebox, ttk
 
 import customtkinter as ctk
 
+from exportacion_excel import exportar_ventas_excel
 from gestor_ventas import (
     ErrorCampo, ErrorDatos, GestorVentas, avisos_venta, cantidad_entera, comprobante_venta,
     formatear_dinero, formatear_fecha, nombre_producto, precio_en_centavos, texto_busqueda, total_en_centavos,
@@ -281,6 +282,8 @@ class TiendaApp(ctk.CTk):
         self.boton_corregir.grid(row=0, column=2, padx=(4, 0))
         self.boton_papelera = self._boton(acciones, "Eliminar venta", self._gestionar_papelera, width=112, state="disabled")
         self.boton_papelera.grid(row=0, column=3, padx=(4, 0))
+        self.boton_excel = self._boton(acciones, "Exportar Excel", self.exportar_excel, width=108, state="disabled")
+        self.boton_excel.grid(row=0, column=4, padx=(4, 0))
 
         tarjeta = self._tarjeta(vista)
         tarjeta.grid(row=2, column=0, sticky="nsew")
@@ -553,7 +556,7 @@ class TiendaApp(ctk.CTk):
             )
         except ErrorDatos as error:
             self._estado(str(error), ERROR)
-            return
+            return False
         consulta = texto_busqueda(self.buscar.get().strip())
         if consulta.startswith("#"):
             ventas = [venta for venta in ventas if str(venta.id) == consulta[1:].strip()]
@@ -563,6 +566,7 @@ class TiendaApp(ctk.CTk):
         ultima_pagina = max(0, (len(self._historial) - 1) // POR_PAGINA)
         self.pagina = min(self.pagina, ultima_pagina) if mantener_pagina else 0
         self._mostrar_historial()
+        return True
 
     def _mostrar_historial(self):
         self.tabla.delete(*self.tabla.get_children())
@@ -587,6 +591,7 @@ class TiendaApp(ctk.CTk):
         self.resultados.configure(text=texto)
         self.anterior.configure(state="normal" if inicio else "disabled")
         self.siguiente.configure(state="normal" if fin < cantidad else "disabled")
+        self.boton_excel.configure(state="normal" if cantidad else "disabled")
         self.tabla.yview_moveto(0)
         self._actualizar_detalle()
 
@@ -949,10 +954,37 @@ class TiendaApp(ctk.CTk):
             self.grafico.create_text(x, piso - altura - 11, text=str(cantidad), fill=SUAVE, font=("Segoe UI", 9))
             self.grafico.create_text(x, piso + 13, text=dia.strftime("%d/%m"), fill=TEXTO, font=("Segoe UI", 9))
 
+    def exportar_excel(self):
+        if self._busqueda_pendiente is not None and not self._recargar_historial(mantener_pagina=True):
+            return
+        if not self._historial:
+            return
+        ventas = self._historial
+        periodo = self.periodo_historial.get()
+        estado = self.estado_historial.get()
+        busqueda = self.buscar.get().strip()
+        marca = date.today().isoformat()
+        destino = filedialog.asksaveasfilename(
+            parent=self, title="Exportar historial a Excel", initialfile=f"ventas-{marca}.xlsx",
+            defaultextension=".xlsx", filetypes=[("Libro de Excel", "*.xlsx")],
+        )
+        if not destino:
+            return
+        try:
+            exportar_ventas_excel(destino, ventas, periodo=periodo, estado=estado, busqueda=busqueda)
+        except ValueError as error:
+            messagebox.showerror("Exportar Excel", str(error), parent=self)
+        except OSError:
+            messagebox.showerror(
+                "Exportar Excel", "No se pudo guardar el archivo. Revisa si está abierto o elige otra ubicación.", parent=self,
+            )
+        else:
+            self._estado(f"Excel guardado · {len(ventas)} {'venta exportada' if len(ventas) == 1 else 'ventas exportadas'}.", VERDE_HOVER)
+
     def crear_respaldo(self):
         marca = datetime.now().strftime("%Y-%m-%d-%H%M%S")
         destino = filedialog.asksaveasfilename(
-            parent=self, title="Guardar respaldo de ventas", initialfile=f"ventas-{marca}.sqlite3",
+            parent=self, title="Guardar respaldo completo de ventas", initialfile=f"ventas-{marca}.sqlite3",
             defaultextension=".sqlite3", filetypes=[("Base de datos SQLite", "*.sqlite3")],
         )
         if not destino:
@@ -962,7 +994,7 @@ class TiendaApp(ctk.CTk):
         except ErrorDatos as error:
             self._estado(str(error), ERROR)
             return
-        self._estado("Respaldo de ventas guardado.", VERDE_HOVER)
+        self._estado("Respaldo SQLite guardado.", VERDE_HOVER)
 
     def importar_excel(self):
         archivo = filedialog.askopenfilename(

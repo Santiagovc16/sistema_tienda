@@ -40,7 +40,10 @@ Puedes usar fechas de Excel, texto `día/mes/año` o fechas ISO. El precio y la 
 
 ## Guardar y respaldar los datos
 
-La base de datos se guarda en `%LOCALAPPDATA%\SistemaTienda\ventas.sqlite3`. Si existe un historial antiguo en `datos/ventas.json` junto al código o junto al ejecutable, el programa lo incorpora una vez y conserva el archivo original. **Crear respaldo** guarda una copia en la ubicación que elijas.
+La base de datos se guarda en `%LOCALAPPDATA%\SistemaTienda\ventas.sqlite3`. Si existe un historial antiguo en `datos/ventas.json` junto al código o junto al ejecutable, el programa lo incorpora una vez y conserva el archivo original.
+
+- **Crear respaldo** guarda una copia SQLite completa con las ventas, las anulaciones, la papelera y las correcciones.
+- **Historial → Exportar Excel** genera un `.xlsx` de consulta con todas las ventas que coinciden con los filtros, aunque ocupen varias páginas. El archivo incluye fecha, producto, precio, cantidad, total y estado. Para exportar el historial normal completo, selecciona **Todo** y **Todas** y deja vacía la búsqueda.
 
 ## Compilar el instalador
 
@@ -48,7 +51,7 @@ Instala [Inno Setup 6 o 7](https://jrsoftware.org/inno-setup/downloads) y prepar
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install pyinstaller==6.22.3
-.\instalador\compilar.ps1 -Python .\.venv\Scripts\python.exe -Version 1.3.0
+.\instalador\compilar.ps1 -Python .\.venv\Scripts\python.exe -Version 1.4.0
 ```
 
 El instalador y su suma SHA-256 se generan en `dist\`. Al subir una etiqueta con el formato `v1.0.0`, GitHub Actions compila, prueba la instalación y publica ambos archivos en Releases. También puedes ejecutar el flujo **Instalador de Windows** manualmente con una etiqueta existente.
