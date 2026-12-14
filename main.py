@@ -1,82 +1,63 @@
-import os
+﻿from rich import box
 from rich.console import Console
-from rich.table import Table
 from rich.panel import Panel
 from rich.prompt import Prompt
-from rich import print as rprint
-from gestor_ventas import GestorVentas
+from rich.table import Table
+from rich.text import Text
 
-# Inicializamos la consola de diseño
-console = Console()
-tienda = GestorVentas()
+from gestor_ventas import ErrorDatos, GestorVentas, formatear_dinero
 
-def limpiar_pantalla():
-    os.system('cls' if os.name == 'nt' else 'clear')
+consola = Console()
 
-def mostrar_encabezado():
-    limpiar_pantalla()
-    rprint(Panel.fit("[bold cyan]🏪 SISTEMA POS PYTHON v0.2[/bold cyan]", border_style="blue"))
 
-def ver_ventas_elegante():
-    if not tienda.ventas:
-        console.print("[yellow]⚠ No hay ventas registradas hoy.[/yellow]")
+def mostrar_historial(tienda):
+    ventas = tienda.consultar()
+    if not ventas:
+        consola.print("Todavía no hay ventas.", style="yellow")
         return
 
-    # Creamos una tabla gráfica
-    tabla = Table(title="Historial de Ventas")
-
+    tabla = Table(title="Historial de ventas", box=box.ROUNDED)
     tabla.add_column("Fecha", style="cyan", no_wrap=True)
-    tabla.add_column("Producto", style="magenta")
-    tabla.add_column("Precio", justify="right", style="green")
-    tabla.add_column("Cant.", justify="right", style="white")
+    tabla.add_column("Producto")
+    tabla.add_column("Precio", justify="right")
+    tabla.add_column("Cantidad", justify="right")
     tabla.add_column("Total", justify="right", style="bold green")
-
-    total_dia = 0
-    for v in tienda.ventas:
+    for venta in ventas:
         tabla.add_row(
-            v['fecha'], 
-            v['producto'], 
-            f"${v['precio']}", 
-            str(v['cantidad']), 
-            f"${v['total']}"
+            venta.fecha, Text(venta.producto), formatear_dinero(venta.precio_centavos),
+            str(venta.cantidad), formatear_dinero(venta.total_centavos),
         )
-        total_dia += v['total']
+    consola.print(tabla)
+    consola.print(f"Total del historial · {formatear_dinero(sum(venta.total_centavos for venta in ventas))}")
 
-    console.print(tabla)
-    rprint(f"\n[bold green]💰 TOTAL ACUMULADO DEL DÍA: ${total_dia}[/bold green]\n")
 
-def menu():
+def menu(tienda):
     while True:
-        mostrar_encabezado()
-        
-        rprint("[1] 🛒 Registrar nueva venta")
-        rprint("[2] 📄 Ver historial de ventas")
-        rprint("[3] ❌ Salir")
-        
-        opcion = Prompt.ask("\n[bold orange1]Elige una opción[/bold orange1]", choices=["1", "2", "3"])
+        consola.print(Panel.fit("Sistema Tienda", border_style="cyan"))
+        consola.print("1 · Registrar venta\n2 · Ver historial\n3 · Salir")
+        opcion = Prompt.ask("Opción", choices=["1", "2", "3"], console=consola)
+        if opcion == "3":
+            return
 
-        if opcion == '1':
-            limpiar_pantalla()
-            rprint(Panel("[bold]🛒 NUEVA VENTA[/bold]", style="green"))
-            prod = Prompt.ask("Nombre del producto")
-            prec = Prompt.ask("Precio unitario")
-            cant = Prompt.ask("Cantidad")
-            try:
-                tienda.registrar_venta(prod, prec, cant)
-                rprint(f"[bold green]✅ Venta de {prod} registrada con éxito![/bold green]")
-                Prompt.ask("\nPresiona Enter para continuar...")
-            except ValueError:
-                rprint("[bold red]❌ Error: Precio y Cantidad deben ser números.[/bold red]")
-                Prompt.ask("Presiona Enter para intentar de nuevo...")
-        
-        elif opcion == '2':
-            limpiar_pantalla()
-            ver_ventas_elegante()
-            Prompt.ask("Presiona Enter para volver al menú...")
-            
-        elif opcion == '3':
-            rprint("[bold red]👋 Cerrando sistema... ¡Hasta luego![/bold red]")
-            break
+        try:
+            if opcion == "1":
+                producto = Prompt.ask("Producto", console=consola)
+                precio = Prompt.ask("Precio unitario", console=consola)
+                cantidad = Prompt.ask("Cantidad", default="1", console=consola)
+                venta = tienda.registrar_venta(producto, precio, cantidad)
+                consola.print(Text(f"Venta registrada · {venta.producto} · {formatear_dinero(venta.total_centavos)}", style="green"))
+            else:
+                mostrar_historial(tienda)
+        except (ValueError, ErrorDatos) as error:
+            consola.print(Text(str(error), style="red"))
+        Prompt.ask("Presiona Enter para continuar", console=consola)
+
 
 if __name__ == "__main__":
-    menu()
+    try:
+        menu(GestorVentas())
+    except ErrorDatos as error:
+        consola.print(Text(str(error), style="red"))
+        raise SystemExit(1) from error
+    except (KeyboardInterrupt, EOFError):
+        consola.print("\nSistema Tienda cerrado.")
