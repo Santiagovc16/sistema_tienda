@@ -4,7 +4,7 @@ import re
 import sqlite3
 import sys
 from contextlib import closing
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from hashlib import sha256
@@ -51,6 +51,26 @@ class Venta:
         return "Anulada" if self.anulada_en else "Vigente"
 
 
+@dataclass(frozen=True)
+class ImporteVenta:
+    producto: str
+    precio_centavos: int
+    cantidad: int
+    total_centavos: int
+
+    @classmethod
+    def de_venta(cls, venta):
+        return cls(venta.producto, venta.precio_centavos, venta.cantidad, venta.total_centavos)
+
+
+@dataclass(frozen=True)
+class CorreccionVenta:
+    fecha: str
+    motivo: str
+    anterior: ImporteVenta
+    nueva: ImporteVenta
+
+
 def texto_busqueda(valor):
     descompuesto = normalize("NFKD", valor.casefold()).replace("n\u0303", "ñ")
     return "".join(caracter for caracter in descompuesto if not combining(caracter))
@@ -63,6 +83,13 @@ def nombre_producto(valor):
     if not nombre.isprintable() or not any(caracter.isalpha() for caracter in nombre):
         raise ErrorCampo("producto", "Incluye al menos una letra, por ejemplo Café 500 g.")
     return nombre
+
+
+def validar_motivo(valor):
+    motivo = " ".join(valor.split()) if isinstance(valor, str) else ""
+    if not motivo.isprintable() or not any(caracter.isalpha() for caracter in motivo):
+        raise ErrorCampo("motivo", "Escribe un motivo, por ejemplo Cantidad equivocada.")
+    return motivo
 
 
 def formatear_dinero(centavos):
@@ -199,6 +226,15 @@ class GestorVentas:
                         venta_id INTEGER PRIMARY KEY REFERENCES ventas(id),
                         fecha TEXT NOT NULL
                     );
+                    CREATE TABLE IF NOT EXISTS correcciones_venta (
+                        id INTEGER PRIMARY KEY,
+                        venta_id INTEGER NOT NULL REFERENCES ventas(id),
+                        fecha TEXT NOT NULL,
+                        motivo TEXT NOT NULL,
+                        anterior TEXT NOT NULL,
+                        nueva TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS correcciones_por_venta ON correcciones_venta(venta_id, id);
                     """
                 )
                 if legado is not None:
@@ -266,9 +302,7 @@ class GestorVentas:
         return replace(venta, id=id_venta)
 
     def anular_venta(self, id_venta, motivo):
-        motivo = " ".join(motivo.split()) if isinstance(motivo, str) else ""
-        if not motivo.isprintable() or not any(caracter.isalpha() for caracter in motivo):
-            raise ErrorCampo("motivo", "Escribe un motivo, por ejemplo Cantidad equivocada.")
+        motivo = validar_motivo(motivo)
         fecha = datetime.now().isoformat(sep=" ", timespec="seconds")
         try:
             with closing(self._conectar()) as conexion, conexion:
@@ -287,10 +321,57 @@ class GestorVentas:
         except sqlite3.Error as error:
             raise ErrorDatos("No se pudo guardar la anulación. Inténtalo de nuevo.") from error
 
-    def eliminar_venta(self, id_venta):
+    def corregir_venta(self, venta, producto, precio, cantidad, motivo):
+        motivo = validar_motivo(motivo)
+        nueva = preparar_venta(datetime.fromisoformat(venta.fecha), nombre_producto(producto), precio, cantidad)
+        anterior = ImporteVenta.de_venta(venta)
+        cambios = ImporteVenta.de_venta(nueva)
+        if anterior == cambios:
+            raise ValueError("Cambia el producto, el precio o la cantidad antes de guardar.")
+        fecha = datetime.now().isoformat(sep=" ", timespec="seconds")
+
+        try:
+            with closing(self._conectar()) as conexion, conexion:
+                conexion.execute("BEGIN IMMEDIATE")
+                actual = self._consultar_venta(conexion, venta.id)
+                if actual != venta:
+                    raise ErrorDatos("La venta cambió. Cierra el formulario y vuelve a seleccionarla.")
+                if actual.anulada_en or actual.eliminada_en:
+                    raise ErrorDatos("Selecciona una venta vigente para corregirla.")
+                conexion.execute(
+                    "UPDATE ventas SET producto = ?, precio_centavos = ?, cantidad = ?, total_centavos = ? WHERE id = ?",
+                    (cambios.producto, cambios.precio_centavos, cambios.cantidad, cambios.total_centavos, venta.id),
+                )
+                conexion.execute(
+                    "INSERT INTO correcciones_venta (venta_id, fecha, motivo, anterior, nueva) VALUES (?, ?, ?, ?, ?)",
+                    (venta.id, fecha, motivo, json.dumps(asdict(anterior), ensure_ascii=False),
+                     json.dumps(asdict(cambios), ensure_ascii=False)),
+                )
+        except sqlite3.Error as error:
+            raise ErrorDatos("No se pudo guardar la corrección. Inténtalo de nuevo.") from error
+
+    def consultar_correcciones(self, id_venta):
+        try:
+            with closing(self._conectar()) as conexion:
+                filas = conexion.execute(
+                    "SELECT fecha, motivo, anterior, nueva FROM correcciones_venta WHERE venta_id = ? ORDER BY id DESC",
+                    (id_venta,),
+                )
+                return [
+                    CorreccionVenta(fecha, motivo, ImporteVenta(**json.loads(anterior)), ImporteVenta(**json.loads(nueva)))
+                    for fecha, motivo, anterior, nueva in filas
+                ]
+        except (sqlite3.Error, ValueError, TypeError) as error:
+            raise ErrorDatos("No se pudieron leer las correcciones de esta venta.") from error
+
+    def eliminar_venta(self, id_venta, *, esperada=None):
         fecha = datetime.now().isoformat(sep=" ", timespec="seconds")
         try:
             with closing(self._conectar()) as conexion, conexion:
+                if esperada is not None:
+                    conexion.execute("BEGIN IMMEDIATE")
+                    if self._consultar_venta(conexion, id_venta) != esperada:
+                        raise ErrorDatos("La venta cambió. Revisa sus datos antes de eliminarla.")
                 registro = conexion.execute(
                     """
                     INSERT INTO ventas_eliminadas (venta_id, fecha)
@@ -378,15 +459,19 @@ class GestorVentas:
         except sqlite3.Error as error:
             raise ErrorDatos("No se pudo leer el historial de ventas.") from error
 
-    def obtener_venta(self, id_venta):
-        try:
-            with closing(self._conectar()) as conexion:
-                fila = conexion.execute(CONSULTA_VENTAS + " WHERE v.id = ?", (id_venta,)).fetchone()
-        except sqlite3.Error as error:
-            raise ErrorDatos("No se pudo consultar el detalle de la venta.") from error
+    @staticmethod
+    def _consultar_venta(conexion, id_venta):
+        fila = conexion.execute(CONSULTA_VENTAS + " WHERE v.id = ?", (id_venta,)).fetchone()
         if fila is None:
             raise ErrorDatos("La venta ya no está disponible.")
         return Venta(*fila)
+
+    def obtener_venta(self, id_venta):
+        try:
+            with closing(self._conectar()) as conexion:
+                return self._consultar_venta(conexion, id_venta)
+        except sqlite3.Error as error:
+            raise ErrorDatos("No se pudo consultar el detalle de la venta.") from error
 
     def respaldar(self, archivo):
         destino = Path(archivo)

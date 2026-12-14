@@ -167,6 +167,49 @@ class HistorialVentasTest(unittest.TestCase):
         self.assertEqual(recuperada.motivo_anulacion, "Venta de prueba")
         self.assertEqual(self.tienda.consultar(solo_vigentes=True), [])
 
+    def test_corregir_preserva_id_y_fecha_y_registra_valores_anteriores_y_nuevos(self):
+        original = self.tienda.registrar_venta("Café", "3000", "1")
+        self.tienda.corregir_venta(original, "Café 500 g", "3200", "2", "Cantidad y presentación incorrectas")
+        reabierta = GestorVentas(self.archivo)
+        actual = reabierta.obtener_venta(original.id)
+        self.assertEqual((actual.id, actual.fecha), (original.id, original.fecha))
+        self.assertEqual((actual.producto, actual.total_centavos), ("Café 500 g", 640000))
+        self.assertEqual(reabierta.consultar(solo_vigentes=True), [actual])
+        self.assertEqual(reabierta.precios_recientes()["cafe 500 g"], ("Café 500 g", 320000))
+        cambio, = reabierta.consultar_correcciones(original.id)
+        self.assertEqual(cambio.motivo, "Cantidad y presentación incorrectas")
+        self.assertEqual((cambio.anterior.producto, cambio.anterior.total_centavos), ("Café", 300000))
+        self.assertEqual((cambio.nueva.cantidad, cambio.nueva.total_centavos), (2, 640000))
+
+    def test_una_correccion_antigua_no_puede_sobrescribir_otra_ni_eliminar_la_venta_actualizada(self):
+        original = self.tienda.registrar_venta("Pan", "800", "1")
+        otra_ventana = GestorVentas(self.archivo)
+        otra_ventana.corregir_venta(original, "Pan", "900", "1", "Precio equivocado")
+
+        with self.assertRaises(ErrorDatos):
+            self.tienda.corregir_venta(original, "Pan", "1200", "1", "Otro precio")
+        with self.assertRaises(ErrorDatos):
+            self.tienda.eliminar_venta(original.id, esperada=original)
+        actual = self.tienda.obtener_venta(original.id)
+        self.assertEqual(actual.total_centavos, 90000)
+        self.assertEqual(len(self.tienda.consultar_correcciones(original.id)), 1)
+        self.tienda.anular_venta(actual.id, "Venta duplicada")
+        with self.assertRaises(ErrorDatos):
+            self.tienda.corregir_venta(self.tienda.obtener_venta(actual.id), "Pan", "1200", "1", "Cambio")
+
+    def test_si_falla_el_registro_de_cambios_se_revierte_la_correccion(self):
+        original = self.tienda.registrar_venta("Pan", "800", "1")
+        with closing(sqlite3.connect(self.archivo)) as conexion, conexion:
+            conexion.execute(
+                "CREATE TRIGGER error_controlado BEFORE INSERT ON correcciones_venta "
+                "BEGIN SELECT RAISE(ABORT, 'falla de prueba'); END"
+            )
+
+        with self.assertRaises(ErrorDatos):
+            self.tienda.corregir_venta(original, "Pan", "900", "1", "Precio equivocado")
+        self.assertEqual(self.tienda.obtener_venta(original.id), original)
+        self.assertEqual(self.tienda.consultar_correcciones(original.id), [])
+
     def test_compatibilidad_con_registros_preparados_antes_del_control_manual(self):
         venta = preparar_venta(datetime.now(), "21", "500", "1")
         self.assertTrue(self.tienda.importar_ventas([venta]))
