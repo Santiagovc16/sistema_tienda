@@ -16,9 +16,10 @@ CARPETA_APP = Path(sys.executable if getattr(sys, "frozen", False) else __file__
 BASE_PREDETERMINADA = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share") / "SistemaTienda" / "ventas.sqlite3"
 LEGADO_PREDETERMINADO = CARPETA_APP / "datos" / "ventas.json"
 CONSULTA_VENTAS = """
-    SELECT v.fecha, v.producto, v.precio_centavos, v.cantidad, v.total_centavos, v.id, a.fecha, a.motivo, e.fecha
+    SELECT v.fecha, v.producto, v.precio_centavos, v.cantidad, v.total_centavos, v.id, a.fecha, a.motivo, e.fecha, l.lote_id
     FROM ventas v LEFT JOIN anulaciones a ON a.venta_id = v.id
     LEFT JOIN ventas_eliminadas e ON e.venta_id = v.id
+    LEFT JOIN ventas_lote l ON l.venta_id = v.id
 """
 
 
@@ -43,6 +44,7 @@ class Venta:
     anulada_en: str | None = None
     motivo_anulacion: str | None = None
     eliminada_en: str | None = None
+    lote_id: int | None = None
 
     @property
     def estado(self):
@@ -185,6 +187,8 @@ def comprobante_venta(venta):
         lineas.extend((f"Fecha de anulación · {formatear_fecha(venta.anulada_en)}", f"Motivo · {venta.motivo_anulacion}"))
     if venta.eliminada_en:
         lineas.append(f"Enviada a la papelera · {formatear_fecha(venta.eliminada_en)}")
+    if venta.lote_id:
+        lineas.append(f"Operación #{venta.lote_id}")
     return "\n".join(lineas)
 
 
@@ -235,6 +239,10 @@ class GestorVentas:
                         nueva TEXT NOT NULL
                     );
                     CREATE INDEX IF NOT EXISTS correcciones_por_venta ON correcciones_venta(venta_id, id);
+                    CREATE TABLE IF NOT EXISTS ventas_lote (
+                        venta_id INTEGER PRIMARY KEY REFERENCES ventas(id),
+                        lote_id INTEGER NOT NULL REFERENCES ventas(id)
+                    );
                     """
                 )
                 if legado is not None:
@@ -300,6 +308,42 @@ class GestorVentas:
         except sqlite3.Error as error:
             raise ErrorDatos("No se pudo guardar la venta. Tus datos siguen en el formulario.") from error
         return replace(venta, id=id_venta)
+
+    def registrar_lote(self, lineas, *, fecha=None):
+        momento = fecha if fecha is not None else datetime.now()
+        preparadas = [preparar_venta(momento, nombre_producto(nombre), precio, cantidad) for nombre, precio, cantidad in lineas]
+        if not preparadas:
+            raise ValueError("Agrega al menos un producto a la venta.")
+        try:
+            with closing(self._conectar()) as conexion, conexion:
+                ids = [self._insertar(conexion, venta) for venta in preparadas]
+                lote = ids[0] if len(ids) > 1 else None
+                if lote is not None:
+                    conexion.executemany("INSERT INTO ventas_lote (venta_id, lote_id) VALUES (?, ?)", ((id_venta, lote) for id_venta in ids))
+        except sqlite3.Error as error:
+            raise ErrorDatos("No se pudo guardar la venta. Tus productos siguen en la lista.") from error
+        return [replace(venta, id=id_venta, lote_id=lote) for venta, id_venta in zip(preparadas, ids)]
+
+    def leer_configuracion(self, prefijo):
+        try:
+            with closing(self._conectar()) as conexion:
+                filas = conexion.execute("SELECT clave FROM configuracion WHERE substr(clave, 1, ?) = ?", (len(prefijo), prefijo))
+                return {clave[len(prefijo):] for clave, in filas}
+        except sqlite3.Error as error:
+            raise ErrorDatos("No se pudo leer la configuración del inventario.") from error
+
+    def configurar_inventario(self, prefijo, valor, *, reemplazar=False, eliminar=False):
+        clave = prefijo + valor
+        try:
+            with closing(self._conectar()) as conexion, conexion:
+                if reemplazar:
+                    conexion.execute("DELETE FROM configuracion WHERE substr(clave, 1, ?) = ?", (len(prefijo), prefijo))
+                if eliminar:
+                    conexion.execute("DELETE FROM configuracion WHERE clave = ?", (clave,))
+                else:
+                    conexion.execute("INSERT OR IGNORE INTO configuracion (clave) VALUES (?)", (clave,))
+        except sqlite3.Error as error:
+            raise ErrorDatos("No se pudo guardar la configuración del inventario.") from error
 
     def anular_venta(self, id_venta, motivo):
         motivo = validar_motivo(motivo)
@@ -490,3 +534,21 @@ class GestorVentas:
             except OSError:
                 pass
             raise ErrorDatos("No se pudo completar el respaldo.") from error
+
+    def restaurar_respaldo(self, copia):
+        carpeta = self.archivo.parent / "respaldos"
+        seguridad = carpeta / f"antes-de-restaurar-{datetime.now():%Y%m%d-%H%M%S-%f}.sqlite3"
+        try:
+            carpeta.mkdir(parents=True, exist_ok=True)
+            with closing(self._conectar()) as conexion, conexion:
+                conexion.execute("BEGIN IMMEDIATE")
+                # Conserva una copia del último estado confirmado mientras se bloquean otras escrituras.
+                self.respaldar(seguridad)
+                for tabla, _, _ in reversed(copia.tablas):
+                    conexion.execute(f"DELETE FROM {tabla}")
+                for tabla, columnas, filas in copia.tablas:
+                    marcadores = ", ".join("?" for _ in columnas)
+                    conexion.executemany(f"INSERT INTO {tabla} ({', '.join(columnas)}) VALUES ({marcadores})", filas)
+        except (OSError, sqlite3.Error) as error:
+            raise ErrorDatos("No se pudo restaurar el respaldo. Los datos actuales se conservaron.") from error
+        return seguridad

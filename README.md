@@ -1,6 +1,6 @@
 # Sistema Tienda
 
-Aplicación local de caja para Windows. Registra ventas, consulta el historial por producto y fecha, revisa el resumen y crea respaldos de la base de datos.
+Aplicación local de caja para Windows. Consulta el inventario y sus precios, registra ventas, revisa el historial y restaura respaldos de la base de datos.
 
 ## Instalar en Windows
 
@@ -18,7 +18,15 @@ python -m venv .venv
 .\.venv\Scripts\python.exe app_visual.py
 ```
 
-También puedes ejecutar `main.py` para usar la interfaz de consola. En la ventana de Windows, `F2` abre Caja, `F3` abre Historial y `F4` abre Resumen. En Caja, puedes usar Enter para avanzar por los campos y guardar desde Cantidad.
+También puedes ejecutar `main.py` para usar la interfaz de consola. En la ventana de Windows, `F2` abre Caja, `F3` abre Historial, `F4` abre Resumen y `F5` abre Inventario. En Caja, puedes usar Enter para avanzar por los campos y guardar desde Cantidad.
+
+## Consultar inventario y vender
+
+- Abre **Inventario** con `F5`. Usa **Cargar Excel** para seleccionar `INVENTARIO1.1.xlsx` u otro `.xlsx` con los encabezados **Producto**, **Cantidad**, **Precio venta** y **Noche**. El programa busca el archivo inicial en Descargas y recuerda la ubicación elegida.
+- Busca por nombre para ver existencias y los dos precios. El guion indica un dato ausente o inválido. La columna **SIX** se ignora. El programa detecta cambios al guardar en Excel. También puedes pulsar **Actualizar**.
+- La tarifa diurna aplica desde las 9:00 a. m. hasta antes de las 9:00 p. m. según el reloj del computador. Durante la noche, una celda vacía o con cero mantiene el precio normal. Si hay un valor positivo en **Noche**, selecciónalo y usa **Revisar noche** después de comprobar que es el precio de una unidad. Un cambio del precio en Excel vuelve a dejarlo pendiente. Los productos con precio diurno ausente requieren corregir el Excel para venderlos desde Inventario.
+- Selecciona un producto, indica la cantidad y pulsa **Agregar a venta**. En **Ver venta** revisa los importes y registra el conjunto en una operación. Puedes buscar tus operaciones en el historial por número, por ejemplo `#42`. Una tarifa nocturna pendiente debe validarse antes de registrar ese producto desde Inventario durante la noche.
+- El inventario funciona sin conexión y abre el Excel en modo de lectura. Las existencias reflejan el archivo y se actualizan cuando guardas cambios en Excel.
 
 ## Registrar y corregir ventas
 
@@ -42,7 +50,8 @@ Puedes usar fechas de Excel, texto `día/mes/año` o fechas ISO. El precio y la 
 
 La base de datos se guarda en `%LOCALAPPDATA%\SistemaTienda\ventas.sqlite3`. Si existe un historial antiguo en `datos/ventas.json` junto al código o junto al ejecutable, el programa lo incorpora una vez y conserva el archivo original.
 
-- **Crear respaldo** guarda una copia SQLite completa con las ventas, las anulaciones, la papelera y las correcciones.
+- **Crear respaldo** guarda una copia SQLite completa con las ventas, las anulaciones, la papelera, las correcciones y la configuración. Guarda también el Excel de inventario si quieres usarlo en otro equipo.
+- **Restaurar respaldo** revisa una copia `.sqlite3` y pide confirmación para recuperar su historial. Antes de sustituir los datos actuales, guarda una copia de seguridad automática en `%LOCALAPPDATA%\SistemaTienda\respaldos`.
 - **Historial → Exportar Excel** genera un `.xlsx` de consulta con todas las ventas que coinciden con los filtros, aunque ocupen varias páginas. El archivo incluye fecha, producto, precio, cantidad, total y estado. Para exportar el historial normal completo, selecciona **Todo** y **Todas** y deja vacía la búsqueda.
 
 ## Compilar el instalador
@@ -51,7 +60,7 @@ Instala [Inno Setup 6 o 7](https://jrsoftware.org/inno-setup/downloads) y prepar
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install pyinstaller==6.22.3
-.\instalador\compilar.ps1 -Python .\.venv\Scripts\python.exe -Version 1.4.0
+.\instalador\compilar.ps1 -Python .\.venv\Scripts\python.exe -Version 1.5.0
 ```
 
 El instalador y su suma SHA-256 se generan en `dist\`. Al subir una etiqueta con el formato `v1.0.0`, GitHub Actions compila, prueba la instalación y publica ambos archivos en Releases. También puedes ejecutar el flujo **Instalador de Windows** manualmente con una etiqueta existente.

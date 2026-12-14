@@ -14,6 +14,8 @@ from gestor_ventas import (
     validar_motivo,
 )
 from importacion_excel import leer_ventas_excel
+from restauracion import leer_respaldo
+from vista_inventario import VistaInventario
 
 FONDO = "#eef3f8"
 BLANCO = "#ffffff"
@@ -36,7 +38,7 @@ class TiendaApp(ctk.CTk):
         self.tienda = tienda if tienda is not None else GestorVentas()
         ctk.set_appearance_mode("light")
         super().__init__(fg_color=FONDO)
-        self.title("Sistema Tienda")
+        self.title("Sistema Tienda v1.5.0")
         icono = Path(__file__).resolve().parent / "recursos" / "SistemaTienda.ico"
         if sys.platform == "win32" and icono.is_file():
             self.iconbitmap(str(icono))
@@ -84,6 +86,9 @@ class TiendaApp(ctk.CTk):
             self.vistas[nombre] = vista
 
         self._configurar_tabla()
+        self.inventario = VistaInventario(contenedor, self)
+        self.inventario.grid(row=0, column=0, sticky="nsew")
+        self.vistas["Inventario"] = self.inventario
         self._crear_caja(self.vistas["Caja"])
         self._crear_historial(self.vistas["Historial"])
         self._crear_resumen(self.vistas["Resumen"])
@@ -91,9 +96,19 @@ class TiendaApp(ctk.CTk):
         self.estado = self._texto(cuerpo, "", 13, SUAVE, wraplength=620, justify="left")
         self.estado.grid(row=2, column=0, sticky="w", pady=(7, 0))
         self._estado("Las ventas se guardan en este equipo.")
-        for tecla, vista in (("F2", "Caja"), ("F3", "Historial"), ("F4", "Resumen")):
+        for tecla, vista in (("F2", "Caja"), ("F3", "Historial"), ("F4", "Resumen"), ("F5", "Inventario")):
             self.bind(f"<{tecla}>", lambda evento, nombre=vista: self.abrir(nombre))
+        self.inventario.leer_preferencias(buscar_descargas=tienda is None)
         self.abrir("Caja")
+        self._sondeo_inventario = self.after(2000, self._sondear_inventario)
+
+    def _sondear_inventario(self):
+        self.inventario.sondear()
+        self._sondeo_inventario = self.after(2000, self._sondear_inventario)
+
+    def destroy(self):
+        self.after_cancel(self._sondeo_inventario)
+        super().destroy()
 
     @staticmethod
     def _texto(padre, texto, tamaño=14, color=TEXTO, negrita=False, **opciones):
@@ -129,7 +144,7 @@ class TiendaApp(ctk.CTk):
         lateral.grid(row=0, column=0, sticky="ns")
         lateral.grid_propagate(False)
         lateral.grid_columnconfigure(0, weight=1)
-        lateral.grid_rowconfigure(5, weight=1)
+        lateral.grid_rowconfigure(6, weight=1)
 
         marca = ctk.CTkFrame(lateral, fg_color="transparent")
         marca.grid(row=0, column=0, sticky="ew", padx=16, pady=(22, 30))
@@ -141,19 +156,23 @@ class TiendaApp(ctk.CTk):
         self._texto(lateral, "PUNTO DE VENTA", 11, "#b0c5d7", negrita=True).grid(
             row=1, column=0, sticky="w", padx=17, pady=(0, 7)
         )
-        for fila, (nombre, tecla) in enumerate((("Caja", "F2"), ("Historial", "F3"), ("Resumen", "F4")), 2):
+        for fila, (nombre, tecla) in enumerate((
+            ("Caja", "F2"), ("Inventario", "F5"), ("Historial", "F3"), ("Resumen", "F4"),
+        ), 2):
             boton = self._boton(lateral, f"{nombre}   ·   {tecla}", lambda vista=nombre: self.abrir(vista),
                                 anchor="w")
             boton.configure(fg_color="transparent", hover_color="#25445f", text_color="#dbe8f6")
             boton.grid(row=fila, column=0, sticky="ew", padx=11, pady=3)
             self.navegacion[nombre] = boton
 
-        for fila, (texto, comando) in enumerate((
+        acciones = (
             ("Importar Excel", self.importar_excel), ("Crear respaldo", self.crear_respaldo),
-        ), 6):
+            ("Restaurar respaldo", self.restaurar_respaldo),
+        )
+        for fila, (texto, comando) in enumerate(acciones, 7):
             boton = self._boton(lateral, texto, comando, width=150)
             boton.configure(fg_color="#28445d", hover_color="#345771", text_color=BLANCO)
-            boton.grid(row=fila, column=0, padx=12, pady=(0, 8 if fila == 6 else 20), sticky="ew")
+            boton.grid(row=fila, column=0, padx=12, pady=(0, 20 if fila == 6 + len(acciones) else 8), sticky="ew")
 
     def _entrada(self, padre, variable, ejemplo):
         return ctk.CTkEntry(
@@ -236,7 +255,10 @@ class TiendaApp(ctk.CTk):
         self.recientes.grid(row=5, column=0, sticky="nsew", padx=17, pady=(3, 9))
         self.recientes.grid_columnconfigure(0, weight=1)
         self._boton(jornada, "Ver historial", lambda: self.abrir("Historial")).grid(
-            row=6, column=0, sticky="ew", padx=17, pady=(2, 14)
+            row=6, column=0, sticky="ew", padx=17, pady=(2, 5)
+        )
+        self._boton(jornada, "Venta de inventario", self.inventario.mostrar_carrito).grid(
+            row=7, column=0, sticky="ew", padx=17, pady=(2, 14)
         )
 
     def _configurar_tabla(self):
@@ -372,6 +394,7 @@ class TiendaApp(ctk.CTk):
     def abrir(self, nombre):
         textos = {
             "Caja": ("Nueva venta", "Registra un producto y verifica el total antes de guardar."),
+            "Inventario": ("Inventario y precios", "Consulta existencias y agrega productos a una venta."),
             "Historial": ("Historial de ventas", "Selecciona una venta para consultar, corregir o eliminar el registro."),
             "Resumen": ("Resumen de ventas", "Consulta ingresos, actividad y productos más vendidos."),
         }
@@ -388,6 +411,9 @@ class TiendaApp(ctk.CTk):
             self.after_idle(self.entry_producto.focus_set)
         elif nombre == "Historial":
             self._recargar_historial()
+        elif nombre == "Inventario":
+            self.inventario.sondear()
+            self.after_idle(self.inventario.entrada_buscar.focus_set)
         else:
             self._actualizar_resumen()
 
@@ -520,7 +546,8 @@ class TiendaApp(ctk.CTk):
             self._estado(str(error), ERROR)
             return
         self.total_hoy.configure(text=formatear_dinero(sum(venta.total_centavos for venta in ventas)))
-        self.conteo_hoy.configure(text=f"{len(ventas)} {'venta' if len(ventas) == 1 else 'ventas'} registradas")
+        operaciones = len({venta.lote_id or venta.id for venta in ventas})
+        self.conteo_hoy.configure(text="1 venta registrada" if operaciones == 1 else f"{operaciones} ventas registradas")
         for widget in self.recientes.winfo_children():
             widget.destroy()
         if not ventas:
@@ -559,7 +586,8 @@ class TiendaApp(ctk.CTk):
             return False
         consulta = texto_busqueda(self.buscar.get().strip())
         if consulta.startswith("#"):
-            ventas = [venta for venta in ventas if str(venta.id) == consulta[1:].strip()]
+            numero = consulta[1:].strip()
+            ventas = [venta for venta in ventas if numero in (str(venta.id), str(venta.lote_id))] if numero.isdecimal() else []
         else:
             ventas = [venta for venta in ventas if consulta in texto_busqueda(venta.producto)]
         self._historial = [venta for venta in ventas if seleccion != "Anuladas" or venta.anulada_en]
@@ -766,7 +794,10 @@ class TiendaApp(ctk.CTk):
         tarjeta.grid_columnconfigure(0, weight=1)
         self._texto(tarjeta, f"Venta #{venta.id}", 22, negrita=True).grid(row=0, column=0, sticky="w", padx=15, pady=(13, 0))
         color_estado = ERROR if venta.anulada_en or venta.eliminada_en else VERDE_HOVER
-        self._texto(tarjeta, f"{venta.estado} · {formatear_fecha(venta.fecha)}", 13, color_estado).grid(
+        subtitulo = f"{venta.estado} · {formatear_fecha(venta.fecha)}"
+        if venta.lote_id is not None:
+            subtitulo += f" · Operación #{venta.lote_id}"
+        self._texto(tarjeta, subtitulo, 13, color_estado).grid(
             row=1, column=0, sticky="w", padx=15, pady=(1, 8)
         )
         self._texto(tarjeta, venta.producto, 15, negrita=True, wraplength=410, justify="left").grid(
@@ -906,11 +937,13 @@ class TiendaApp(ctk.CTk):
             self._estado(str(error), ERROR)
             return
         total = sum(venta.total_centavos for venta in ventas)
-        promedio = int((Decimal(total) / len(ventas)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)) if ventas else 0
-        for etiqueta, valor in zip(self.metricas, (formatear_dinero(total), str(len(ventas)), formatear_dinero(promedio))):
+        operaciones = len({venta.lote_id or venta.id for venta in ventas})
+        promedio = int((Decimal(total) / operaciones).quantize(Decimal("1"), rounding=ROUND_HALF_UP)) if operaciones else 0
+        for etiqueta, valor in zip(self.metricas, (formatear_dinero(total), str(operaciones), formatear_dinero(promedio))):
             etiqueta.configure(text=valor)
 
-        conteo = Counter(venta.fecha[:10] for venta in semanales)
+        operaciones_por_dia = {(venta.fecha[:10], venta.lote_id or venta.id) for venta in semanales}
+        conteo = Counter(fecha for fecha, _ in operaciones_por_dia)
         self._movimientos = [(dia, conteo[dia.isoformat()]) for dia in (primer_dia + timedelta(days=n) for n in range(7))]
         self._dibujar_grafico()
 
@@ -995,6 +1028,38 @@ class TiendaApp(ctk.CTk):
             self._estado(str(error), ERROR)
             return
         self._estado("Respaldo SQLite guardado.", VERDE_HOVER)
+
+    def restaurar_respaldo(self):
+        archivo = filedialog.askopenfilename(
+            parent=self, title="Seleccionar respaldo de Sistema Tienda", filetypes=[("Base de datos SQLite", "*.sqlite3")],
+        )
+        if not archivo:
+            return
+        try:
+            copia = leer_respaldo(archivo, self.tienda.archivo)
+            aviso_venta = "\nLa venta de inventario en curso se cerrará." if self.inventario.carrito else ""
+            if not messagebox.askyesno(
+                "Restaurar respaldo",
+                f"{copia.archivo.name} contiene {copia.cantidad} registros de venta.\n\n"
+                "Se guardará una copia de los datos actuales antes de sustituirlos."
+                f"{aviso_venta}\n\n¿Restaurar esta copia?",
+                default="no", parent=self,
+            ):
+                return
+            respaldo_anterior = self.tienda.restaurar_respaldo(copia)
+        except ErrorDatos as error:
+            messagebox.showerror("Restaurar respaldo", str(error), parent=self)
+            return
+        self.inventario.carrito.clear()
+        self.inventario.leer_preferencias()
+        self.estado_historial.set("Todas")
+        self.periodo_historial.set("Todo")
+        self.buscar.set("")
+        self.abrir("Historial")
+        self._estado(f"Respaldo restaurado · {copia.cantidad} registros de venta", VERDE_HOVER)
+        messagebox.showinfo(
+            "Respaldo restaurado", f"La copia anterior de tus datos se guardó aquí.\n\n{respaldo_anterior}", parent=self,
+        )
 
     def importar_excel(self):
         archivo = filedialog.askopenfilename(
