@@ -43,4 +43,4 @@ Instala [Inno Setup 6 o 7](https://jrsoftware.org/inno-setup/downloads) y prepar
 .\instalador\compilar.ps1 -Python .\.venv\Scripts\python.exe -Version 1.0.0
 ```
 
-El instalador y su suma SHA-256 se generan en `dist\`. Al subir una etiqueta con el formato `v1.0.0`, GitHub Actions compila, prueba la instalación y publica ambos archivos en Releases.
+El instalador y su suma SHA-256 se generan en `dist\`. Al subir una etiqueta con el formato `v1.0.0`, GitHub Actions compila, prueba la instalación y publica ambos archivos en Releases. También puedes ejecutar el flujo **Instalador de Windows** manualmente con una etiqueta existente.

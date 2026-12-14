@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      etiqueta:
+        description: Etiqueta existente, por ejemplo v1.0.0
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -12,9 +18,19 @@ jobs:
   publicar:
     runs-on: windows-2025
     timeout-minutes: 15
+    env:
+      ETIQUETA: ${{ inputs.etiqueta || github.ref_name }}
     steps:
+      - name: Validar etiqueta
+        shell: pwsh
+        run: |
+          if ($env:ETIQUETA -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
+            throw 'La etiqueta debe tener el formato v1.0.0.'
+          }
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/tags/${{ env.ETIQUETA }}
           persist-credentials: false
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -32,7 +48,7 @@ jobs:
 
       - name: Compilar instalador
         shell: pwsh
-        run: .\instalador\compilar.ps1 -Version $env:GITHUB_REF_NAME.Substring(1)
+        run: .\instalador\compilar.ps1 -Version $env:ETIQUETA.Substring(1)
 
       - name: Probar instalación y desinstalación
         shell: pwsh
@@ -49,7 +65,7 @@ jobs:
           foreach ($archivo in @($aplicacion, $acceso, $desinstalador)) {
             if (-not (Test-Path -LiteralPath $archivo -PathType Leaf)) { throw "Falta $archivo." }
           }
-          if ((Get-Item -LiteralPath $aplicacion).VersionInfo.ProductVersion -ne $env:GITHUB_REF_NAME.Substring(1)) {
+          if ((Get-Item -LiteralPath $aplicacion).VersionInfo.ProductVersion -ne $env:ETIQUETA.Substring(1)) {
             throw 'La versión del programa instalado no coincide con la etiqueta.'
           }
 
@@ -63,12 +79,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          $publicacion = gh release view $env:ETIQUETA --json assets 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            $archivos = ($publicacion | ConvertFrom-Json).assets.name
+            if ('SistemaTienda-Instalador-x64.exe' -in $archivos -and 'SistemaTienda-Instalador-x64.exe.sha256' -in $archivos) {
+              Write-Output 'El instalador ya está publicado.'
+              exit 0
+            }
+            throw 'La publicación existe y sus archivos deben revisarse.'
+          }
+
           $notas = @'
           Ejecuta `SistemaTienda-Instalador-x64.exe` en Windows 10 u 11 de 64 bits y sigue el asistente en español. El instalador crea un acceso desde Inicio. También puedes crear un acceso en el escritorio.
 
           Las ventas se guardan en el perfil del usuario y se conservan al actualizar o desinstalar el programa.
           '@
-          gh release create $env:GITHUB_REF_NAME `
+          gh release create $env:ETIQUETA `
             'dist/SistemaTienda-Instalador-x64.exe' 'dist/SistemaTienda-Instalador-x64.exe.sha256' `
-            --verify-tag --title "Sistema Tienda $env:GITHUB_REF_NAME" --notes $notas
+            --verify-tag --title "Sistema Tienda $env:ETIQUETA" --notes $notas
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
