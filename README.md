@@ -39,6 +39,13 @@ También puedes ejecutar `main.py` para usar la interfaz de consola. En la venta
 - Desde **Caja → Ver historial**, selecciona una venta y pulsa **Eliminar venta**. La venta pasa a la papelera y sale de los totales. Para recuperarla, elige **Estado → Papelera**, selecciónala y pulsa **Restaurar venta**. Si estaba anulada antes de eliminarla, vuelve al historial como anulada.
 - Para arreglar un producto, precio o cantidad, selecciona una venta vigente y pulsa **Corregir venta**. El programa conserva el número y la fecha de la venta. En **Ver detalle** puedes consultar el motivo y los valores anteriores. El pie del historial muestra el total de las ventas vigentes que coinciden con la búsqueda y el período seleccionados.
 
+## Revisar los productos más vendidos y las alertas de reposición
+
+- Abre **Resumen** con `F4` y elige un período. El ranking muestra todos los productos vendidos, ordenados por unidades, y cuánto se vendió de cada uno. Solo cuenta ventas vigentes.
+- Abre **Reposición** para ver agotados, existencias bajas y productos que podrían acabarse en una semana. Puedes filtrar todas las alertas, solo las de pronóstico, los productos por revisar o todo el catálogo y abrir la fila correspondiente del inventario.
+- La duración estimada divide las existencias del Excel por las unidades vendidas al día. Usa hasta 30 días completos de ventas recientes y exige al menos siete días de historial y ventas en tres días distintos para el producto. Los nombres duplicados y las existencias sin dato se marcan para revisión. Las filas con un conteo claro de una a cinco unidades se señalan como stock bajo cuando no hay una alerta más urgente.
+- La tabla muestra la fecha en que se guardó el Excel. Mantén sus cantidades al día para que las estimaciones reflejen las existencias de la tienda.
+
 ## Cuadrar el efectivo
 
 1. Abre **Cierre de caja** con `F6` y elige la fecha. Registra en **Base inicial** el efectivo con el que abrió la caja.
@@ -70,7 +77,7 @@ Instala [Inno Setup 6 o 7](https://jrsoftware.org/inno-setup/downloads) y prepar
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install pyinstaller==6.22.3
-.\instalador\compilar.ps1 -Python .\.venv\Scripts\python.exe -Version 1.6.0
+.\instalador\compilar.ps1 -Python .\.venv\Scripts\python.exe -Version 1.7.0
 ```
 
 El instalador y su suma SHA-256 se generan en `dist\`. Al subir una etiqueta con el formato `v1.0.0`, GitHub Actions compila, prueba la instalación y publica ambos archivos en Releases. También puedes ejecutar el flujo **Instalador de Windows** manualmente con una etiqueta existente.

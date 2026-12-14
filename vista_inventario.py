@@ -212,6 +212,14 @@ class VistaInventario(ctk.CTkFrame):
         seleccion = self.tabla.selection()
         return self.productos.get(int(seleccion[0])) if seleccion else None
 
+    def seleccionar_fila(self, fila):
+        self.filtro_existencias.set(EXISTENCIAS[0])
+        self.pendientes.set(False)
+        self.buscar.set("")
+        if self.tabla.exists(fila):
+            self.tabla.selection_set(fila)
+            self.tabla.see(fila)
+
     def _activar_botones(self):
         producto = self._seleccion()
         activo = producto is not None and self.lectura_valida

@@ -1,10 +1,8 @@
-﻿from collections import Counter
-from datetime import date, datetime, timedelta
-from decimal import Decimal, ROUND_HALF_UP
+﻿from datetime import date, datetime, timedelta
 import json
 import sys
 from pathlib import Path
-from tkinter import Canvas, Frame, Misc, StringVar, filedialog, messagebox, ttk
+from tkinter import Frame, Misc, StringVar, filedialog, messagebox, ttk
 
 import customtkinter as ctk
 
@@ -19,6 +17,7 @@ from panel_cobro import PanelCobro
 from restauracion import leer_respaldo
 from vista_cierre import VistaCierre
 from vista_inventario import VistaInventario
+from vista_resumen import VistaResumen
 
 FONDO = "#eef3f8"
 BLANCO = "#ffffff"
@@ -41,7 +40,7 @@ class TiendaApp(ctk.CTk):
         self.tienda = tienda if tienda is not None else GestorVentas()
         ctk.set_appearance_mode("light")
         super().__init__(fg_color=FONDO)
-        self.title("Sistema Tienda v1.6.0")
+        self.title("Sistema Tienda v1.7.0")
         icono = Path(__file__).resolve().parent / "recursos" / "SistemaTienda.ico"
         if sys.platform == "win32" and icono.is_file():
             self.iconbitmap(str(icono))
@@ -55,7 +54,6 @@ class TiendaApp(ctk.CTk):
         self._busqueda_pendiente = None
         self._historial = []
         self._ventas_en_pagina = {}
-        self._movimientos = []
         self._precios_recientes = {}
         self._campos_con_error = set()
         self._guardando = False
@@ -83,7 +81,7 @@ class TiendaApp(ctk.CTk):
         contenedor.grid(row=1, column=0, sticky="nsew")
         contenedor.grid_columnconfigure(0, weight=1)
         contenedor.grid_rowconfigure(0, weight=1)
-        for nombre in ("Caja", "Historial", "Resumen"):
+        for nombre in ("Caja", "Historial"):
             vista = ctk.CTkFrame(contenedor, fg_color="transparent")
             vista.grid(row=0, column=0, sticky="nsew")
             self.vistas[nombre] = vista
@@ -95,9 +93,11 @@ class TiendaApp(ctk.CTk):
         self.inventario = VistaInventario(contenedor, self)
         self.inventario.grid(row=0, column=0, sticky="nsew")
         self.vistas["Inventario"] = self.inventario
+        self.resumen = VistaResumen(contenedor, self)
+        self.resumen.grid(row=0, column=0, sticky="nsew")
+        self.vistas["Resumen"] = self.resumen
         self._crear_caja(self.vistas["Caja"])
         self._crear_historial(self.vistas["Historial"])
-        self._crear_resumen(self.vistas["Resumen"])
 
         self.estado = self._texto(cuerpo, "", 13, SUAVE, wraplength=620, justify="left")
         self.estado.grid(row=2, column=0, sticky="w", pady=(7, 0))
@@ -110,6 +110,8 @@ class TiendaApp(ctk.CTk):
 
     def _sondear_inventario(self):
         self.inventario.sondear()
+        if self.pantalla == "Resumen":
+            self.resumen.sondear()
         self._sondeo_inventario = self.after(2000, self._sondear_inventario)
 
     def destroy(self):
@@ -364,44 +366,6 @@ class TiendaApp(ctk.CTk):
         opciones.set(inicial)
         return opciones
 
-    def _crear_resumen(self, vista):
-        vista.grid_columnconfigure((0, 1, 2), weight=1, uniform="resumen")
-        vista.grid_rowconfigure(2, weight=1)
-        barra = ctk.CTkFrame(vista, fg_color="transparent")
-        barra.grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, 10))
-        barra.grid_columnconfigure(0, weight=1)
-        self._texto(barra, "Período del resumen", 13, negrita=True).grid(row=0, column=0, sticky="w")
-        self.periodo_resumen = self._periodos(barra, "Hoy", self._actualizar_resumen)
-        self.periodo_resumen.grid(row=0, column=1, sticky="e")
-
-        self.metricas = []
-        for columna, titulo in enumerate(("Total vendido", "Ventas registradas", "Promedio por venta")):
-            tarjeta = self._tarjeta(vista)
-            tarjeta.grid(row=1, column=columna, sticky="nsew", padx=(0, 9) if columna < 2 else 0, pady=(0, 10))
-            self._texto(tarjeta, titulo, 12, SUAVE, negrita=True).pack(anchor="w", padx=13, pady=(12, 0))
-            cifra = self._texto(tarjeta, "", 21, TEXTO, negrita=True)
-            cifra.pack(anchor="w", padx=13, pady=(3, 12))
-            self.metricas.append(cifra)
-
-        panel = self._tarjeta(vista)
-        panel.grid(row=2, column=0, columnspan=2, sticky="nsew", padx=(0, 9))
-        panel.grid_rowconfigure(1, weight=1)
-        panel.grid_columnconfigure(0, weight=1)
-        self._texto(panel, "Ventas de los últimos 7 días", 15, negrita=True).grid(
-            row=0, column=0, sticky="w", padx=13, pady=(11, 0)
-        )
-        self.grafico = Canvas(panel, bg=BLANCO, highlightthickness=0, width=240, height=140)
-        self.grafico.grid(row=1, column=0, sticky="nsew", padx=10, pady=(2, 8))
-        self.grafico.bind("<Configure>", lambda evento: self._dibujar_grafico())
-
-        productos = self._tarjeta(vista)
-        productos.grid(row=2, column=2, sticky="nsew")
-        productos.grid_columnconfigure(0, weight=1)
-        self._texto(productos, "Más vendidos", 15, negrita=True).grid(row=0, column=0, sticky="w", padx=13, pady=(11, 3))
-        self.destacados = ctk.CTkFrame(productos, fg_color="transparent")
-        self.destacados.grid(row=1, column=0, sticky="ew", padx=13, pady=(2, 10))
-        self.destacados.grid_columnconfigure(0, weight=1)
-
     def _estado(self, mensaje, color=SUAVE):
         self.estado.configure(text=mensaje, text_color=color)
 
@@ -410,7 +374,7 @@ class TiendaApp(ctk.CTk):
             "Caja": ("Nueva venta", "Registra un producto y verifica el total antes de guardar."),
             "Inventario": ("Inventario y precios", "Consulta existencias y agrega productos a una venta."),
             "Historial": ("Historial de ventas", "Selecciona una venta para consultar, corregir o eliminar el registro."),
-            "Resumen": ("Resumen de ventas", "Consulta ingresos, actividad y productos más vendidos."),
+            "Resumen": ("Resumen de ventas", "Consulta los productos más vendidos y cuándo reponer existencias."),
             "Cierre de caja": ("Cierre de caja", "Cuenta el efectivo y compara el resultado con los movimientos registrados."),
         }
         if nombre != self.pantalla:
@@ -434,7 +398,7 @@ class TiendaApp(ctk.CTk):
         elif nombre == "Cierre de caja":
             self.cierre_caja.actualizar()
         else:
-            self._actualizar_resumen()
+            self.resumen.actualizar()
 
     def _error_en_campo(self, campo, mensaje=""):
         entrada, _, _, etiqueta = self.campos_caja[campo]
@@ -1042,66 +1006,6 @@ class TiendaApp(ctk.CTk):
     def _mover_pagina(self, paso):
         self.pagina += paso
         self._mostrar_historial()
-
-    def _actualizar_resumen(self):
-        hoy = date.today()
-        primer_dia = hoy - timedelta(days=6)
-        try:
-            ventas = self._ventas_periodo(self.periodo_resumen, solo_vigentes=True)
-            semanales = self.tienda.consultar(primer_dia, hoy, solo_vigentes=True)
-        except ErrorDatos as error:
-            self._estado(str(error), ERROR)
-            return
-        total = sum(venta.total_centavos for venta in ventas)
-        operaciones = len({venta.lote_id or venta.id for venta in ventas})
-        promedio = int((Decimal(total) / operaciones).quantize(Decimal("1"), rounding=ROUND_HALF_UP)) if operaciones else 0
-        for etiqueta, valor in zip(self.metricas, (formatear_dinero(total), str(operaciones), formatear_dinero(promedio))):
-            etiqueta.configure(text=valor)
-
-        operaciones_por_dia = {(venta.fecha[:10], venta.lote_id or venta.id) for venta in semanales}
-        conteo = Counter(fecha for fecha, _ in operaciones_por_dia)
-        self._movimientos = [(dia, conteo[dia.isoformat()]) for dia in (primer_dia + timedelta(days=n) for n in range(7))]
-        self._dibujar_grafico()
-
-        cantidades = Counter()
-        nombres = {}
-        for venta in ventas:
-            clave = texto_busqueda(venta.producto)
-            nombres.setdefault(clave, venta.producto)
-            cantidades[clave] += venta.cantidad
-
-        for widget in self.destacados.winfo_children():
-            widget.destroy()
-        if not ventas:
-            self._texto(self.destacados, "Sin ventas en este período.", 12, SUAVE, wraplength=150, justify="left").grid(
-                row=0, column=0, sticky="w"
-            )
-        for fila, (producto, cantidad) in enumerate(cantidades.most_common(4)):
-            self._texto(self.destacados, self._nombre_corto(nombres[producto], 19), 12, negrita=True).grid(
-                row=fila * 2, column=0, sticky="w"
-            )
-            self._texto(self.destacados, f"{cantidad} {'unidad' if cantidad == 1 else 'unidades'}", 12, SUAVE).grid(
-                row=fila * 2 + 1, column=0, sticky="w", pady=(0, 4)
-            )
-
-    def _dibujar_grafico(self):
-        self.grafico.delete("all")
-        ancho, alto = self.grafico.winfo_width(), self.grafico.winfo_height()
-        if not self._movimientos or ancho <= 10 or alto <= 55:
-            return
-        pico = max(max(n for _, n in self._movimientos), 1)
-        piso = alto - 28
-        base = 6
-        paso = (ancho - 2 * base) / 7
-        self.grafico.create_line(base, piso, ancho - base, piso, fill=BORDE)
-        for indice, (dia, cantidad) in enumerate(self._movimientos):
-            x = base + paso * (indice + 0.5)
-            barra = min(15, paso * 0.29)
-            altura = max(2, int((piso - 24) * cantidad / pico))
-            color = VERDE if cantidad else BORDE
-            self.grafico.create_rectangle(x - barra, piso - altura, x + barra, piso, fill=color, width=0)
-            self.grafico.create_text(x, piso - altura - 11, text=str(cantidad), fill=SUAVE, font=("Segoe UI", 9))
-            self.grafico.create_text(x, piso + 13, text=dia.strftime("%d/%m"), fill=TEXTO, font=("Segoe UI", 9))
 
     def exportar_excel(self):
         if self._busqueda_pendiente is not None and not self._recargar_historial(mantener_pagina=True):
