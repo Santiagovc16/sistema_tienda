@@ -16,8 +16,9 @@ CARPETA_APP = Path(sys.executable if getattr(sys, "frozen", False) else __file__
 BASE_PREDETERMINADA = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share") / "SistemaTienda" / "ventas.sqlite3"
 LEGADO_PREDETERMINADO = CARPETA_APP / "datos" / "ventas.json"
 CONSULTA_VENTAS = """
-    SELECT v.fecha, v.producto, v.precio_centavos, v.cantidad, v.total_centavos, v.id, a.fecha, a.motivo
+    SELECT v.fecha, v.producto, v.precio_centavos, v.cantidad, v.total_centavos, v.id, a.fecha, a.motivo, e.fecha
     FROM ventas v LEFT JOIN anulaciones a ON a.venta_id = v.id
+    LEFT JOIN ventas_eliminadas e ON e.venta_id = v.id
 """
 
 
@@ -41,6 +42,13 @@ class Venta:
     id: int | None = None
     anulada_en: str | None = None
     motivo_anulacion: str | None = None
+    eliminada_en: str | None = None
+
+    @property
+    def estado(self):
+        if self.eliminada_en:
+            return "En papelera"
+        return "Anulada" if self.anulada_en else "Vigente"
 
 
 def texto_busqueda(valor):
@@ -144,10 +152,12 @@ def comprobante_venta(venta):
         f"Precio unitario · {formatear_dinero(venta.precio_centavos)}",
         f"Cantidad · {venta.cantidad}",
         f"Total · {formatear_dinero(venta.total_centavos)}",
-        f"Estado · {'Anulada' if venta.anulada_en else 'Vigente'}",
+        f"Estado · {venta.estado}",
     ]
     if venta.anulada_en:
         lineas.extend((f"Fecha de anulación · {formatear_fecha(venta.anulada_en)}", f"Motivo · {venta.motivo_anulacion}"))
+    if venta.eliminada_en:
+        lineas.append(f"Enviada a la papelera · {formatear_fecha(venta.eliminada_en)}")
     return "\n".join(lineas)
 
 
@@ -184,6 +194,10 @@ class GestorVentas:
                         venta_id INTEGER PRIMARY KEY REFERENCES ventas(id),
                         fecha TEXT NOT NULL,
                         motivo TEXT NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS ventas_eliminadas (
+                        venta_id INTEGER PRIMARY KEY REFERENCES ventas(id),
+                        fecha TEXT NOT NULL
                     );
                     """
                 )
@@ -261,15 +275,43 @@ class GestorVentas:
                 registro = conexion.execute(
                     """
                     INSERT INTO anulaciones (venta_id, fecha, motivo)
-                    SELECT id, ?, ? FROM ventas WHERE id = ?
+                    SELECT v.id, ?, ? FROM ventas v
+                    LEFT JOIN ventas_eliminadas e ON e.venta_id = v.id
+                    WHERE v.id = ? AND e.venta_id IS NULL
                     ON CONFLICT (venta_id) DO NOTHING
                     """,
                     (fecha, motivo, id_venta),
                 )
                 if not registro.rowcount:
-                    raise ErrorDatos("No se pudo anular. Verifica si la venta ya está anulada.")
+                    raise ErrorDatos("No se pudo anular. Actualiza el historial para verificar el estado de la venta.")
         except sqlite3.Error as error:
             raise ErrorDatos("No se pudo guardar la anulación. Inténtalo de nuevo.") from error
+
+    def eliminar_venta(self, id_venta):
+        fecha = datetime.now().isoformat(sep=" ", timespec="seconds")
+        try:
+            with closing(self._conectar()) as conexion, conexion:
+                registro = conexion.execute(
+                    """
+                    INSERT INTO ventas_eliminadas (venta_id, fecha)
+                    SELECT id, ? FROM ventas WHERE id = ?
+                    ON CONFLICT (venta_id) DO NOTHING
+                    """,
+                    (fecha, id_venta),
+                )
+                if not registro.rowcount:
+                    raise ErrorDatos("Actualiza el historial para verificar si la venta ya está en la papelera.")
+        except sqlite3.Error as error:
+            raise ErrorDatos("No se pudo enviar la venta a la papelera. Inténtalo de nuevo.") from error
+
+    def restaurar_venta(self, id_venta):
+        try:
+            with closing(self._conectar()) as conexion, conexion:
+                registro = conexion.execute("DELETE FROM ventas_eliminadas WHERE venta_id = ?", (id_venta,))
+                if not registro.rowcount:
+                    raise ErrorDatos("Actualiza la papelera para verificar si la venta ya se restauró.")
+        except sqlite3.Error as error:
+            raise ErrorDatos("No se pudo restaurar la venta. Inténtalo de nuevo.") from error
 
     def precios_recientes(self):
         try:
@@ -280,7 +322,8 @@ class GestorVentas:
                         SELECT v.producto, v.precio_centavos, v.fecha, v.id,
                                ROW_NUMBER() OVER (PARTITION BY v.producto ORDER BY v.fecha DESC, v.id DESC) AS orden
                         FROM ventas v LEFT JOIN anulaciones a ON a.venta_id = v.id
-                        WHERE a.venta_id IS NULL AND v.precio_centavos > 0
+                        LEFT JOIN ventas_eliminadas e ON e.venta_id = v.id
+                        WHERE a.venta_id IS NULL AND e.venta_id IS NULL AND v.precio_centavos > 0
                     )
                     SELECT producto, precio_centavos FROM ordenadas WHERE orden = 1 ORDER BY fecha DESC, id DESC
                     """
@@ -312,23 +355,22 @@ class GestorVentas:
             raise ErrorDatos("No se pudo completar la importación. Vuelve a intentarlo.") from error
         return True
 
-    def consultar(self, desde=None, hasta=None, *, solo_vigentes=False):
-        condiciones = []
+    def consultar(self, desde=None, hasta=None, *, solo_vigentes=False, en_papelera=False):
+        condiciones = ["e.venta_id IS NOT NULL" if en_papelera else "e.venta_id IS NULL"]
         parametros = []
+        fecha = "e.fecha" if en_papelera else "v.fecha"
         if desde:
-            condiciones.append("v.fecha >= ?")
+            condiciones.append(f"{fecha} >= ?")
             parametros.append(desde.isoformat())
         if hasta and hasta < date.max:
-            condiciones.append("v.fecha < ?")
+            condiciones.append(f"{fecha} < ?")
             parametros.append((hasta + timedelta(days=1)).isoformat())
 
         if solo_vigentes:
             condiciones.append("a.venta_id IS NULL")
 
-        consulta = CONSULTA_VENTAS
-        if condiciones:
-            consulta += " WHERE " + " AND ".join(condiciones)
-        consulta += " ORDER BY v.fecha DESC, v.id DESC"
+        consulta = CONSULTA_VENTAS + " WHERE " + " AND ".join(condiciones)
+        consulta += f" ORDER BY {fecha} DESC, v.id DESC"
 
         try:
             with closing(self._conectar()) as conexion:

@@ -25,6 +25,7 @@ También puedes ejecutar `main.py` para usar la interfaz de consola. En la venta
 - Escribe un producto con al menos una letra, un precio positivo con hasta dos decimales y una cantidad entera mayor que cero. Los avisos se muestran junto al campo que debes corregir.
 - La caja ofrece el último precio vigente de los productos que ya vendiste. Si el precio se duplica o cae a la mitad, la cantidad llega a 100 unidades o el total llega a $ 5.000.000,00, el programa pide revisar la venta antes de guardarla.
 - Busca una venta por producto o por número, por ejemplo `#42`. Desde **Ver detalle** puedes copiar su comprobante interno o anularla indicando el motivo. Las ventas anuladas se conservan en el historial y se excluyen de los totales y las sugerencias.
+- Si una venta se registró por error, selecciónala en **Historial** y pulsa **Eliminar**. La venta pasa a la papelera y sale de los totales. Para recuperarla, elige **Estado → Papelera**, selecciónala y pulsa **Restaurar**. Si estaba anulada antes de eliminarla, vuelve al historial como anulada.
 
 ## Importar Excel
 
@@ -46,7 +47,7 @@ Instala [Inno Setup 6 o 7](https://jrsoftware.org/inno-setup/downloads) y prepar
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install pyinstaller==6.22.3
-.\instalador\compilar.ps1 -Python .\.venv\Scripts\python.exe -Version 1.1.0
+.\instalador\compilar.ps1 -Python .\.venv\Scripts\python.exe -Version 1.2.0
 ```
 
 El instalador y su suma SHA-256 se generan en `dist\`. Al subir una etiqueta con el formato `v1.0.0`, GitHub Actions compila, prueba la instalación y publica ambos archivos en Releases. También puedes ejecutar el flujo **Instalador de Windows** manualmente con una etiqueta existente.

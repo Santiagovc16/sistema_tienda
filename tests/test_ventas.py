@@ -124,6 +124,49 @@ class HistorialVentasTest(unittest.TestCase):
         self.assertEqual(self.tienda.obtener_venta(venta.id).motivo_anulacion, motivos[0])
         self.assertEqual(self.tienda.consultar(solo_vigentes=True), [])
 
+    def test_papelera_oculta_venta_de_historial_totales_y_precios_hasta_restaurarla(self):
+        anterior = self.tienda.registrar_venta("Café", "5000", "1")
+        reciente = self.tienda.registrar_venta("Café", "7000", "2")
+        self.tienda.eliminar_venta(reciente.id)
+
+        reabierta = GestorVentas(self.archivo)
+        self.assertEqual(reabierta.consultar(), [anterior])
+        self.assertEqual(reabierta.consultar(solo_vigentes=True), [anterior])
+        self.assertEqual(reabierta.precios_recientes()["cafe"][1], 500000)
+        eliminada, = reabierta.consultar(en_papelera=True)
+        self.assertEqual(eliminada.id, reciente.id)
+        self.assertEqual(eliminada.total_centavos, reciente.total_centavos)
+        self.assertEqual(eliminada.estado, "En papelera")
+        with self.assertRaises(ErrorDatos):
+            reabierta.eliminar_venta(reciente.id)
+        with self.assertRaises(ErrorDatos):
+            reabierta.anular_venta(reciente.id, "Cantidad equivocada")
+
+        reabierta.restaurar_venta(reciente.id)
+        self.assertEqual(reabierta.consultar(en_papelera=True), [])
+        self.assertEqual(reabierta.consultar(solo_vigentes=True), [reciente, anterior])
+        self.assertEqual(reabierta.precios_recientes()["cafe"][1], 700000)
+        with self.assertRaises(ErrorDatos):
+            reabierta.restaurar_venta(reciente.id)
+
+    def test_papelera_filtra_por_fecha_de_eliminacion_y_restaura_anuladas_como_anuladas(self):
+        fecha_venta = datetime(2023, 1, 15, 10, 30)
+        self.assertTrue(self.tienda.importar_ventas([preparar_venta(fecha_venta, "Arroz", "1000", "1")]))
+        anterior, = self.tienda.consultar()
+        self.tienda.anular_venta(anterior.id, "Venta de prueba")
+        self.tienda.eliminar_venta(anterior.id)
+
+        hoy = date.today()
+        eliminada, = self.tienda.consultar(hoy, hoy, en_papelera=True)
+        self.assertEqual(eliminada.fecha, anterior.fecha)
+        self.assertEqual(eliminada.motivo_anulacion, "Venta de prueba")
+        self.assertEqual(self.tienda.consultar(fecha_venta.date(), fecha_venta.date(), en_papelera=True), [])
+        self.tienda.restaurar_venta(anterior.id)
+        recuperada, = self.tienda.consultar()
+        self.assertEqual(recuperada.estado, "Anulada")
+        self.assertEqual(recuperada.motivo_anulacion, "Venta de prueba")
+        self.assertEqual(self.tienda.consultar(solo_vigentes=True), [])
+
     def test_compatibilidad_con_registros_preparados_antes_del_control_manual(self):
         venta = preparar_venta(datetime.now(), "21", "500", "1")
         self.assertTrue(self.tienda.importar_ventas([venta]))

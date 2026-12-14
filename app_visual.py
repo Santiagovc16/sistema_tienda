@@ -26,7 +26,7 @@ ESCALA = "#edf3f8"
 ERROR = "#a12c2b"
 PERIODOS = {"Hoy": 1, "Últimos 7 días": 7, "Últimos 30 días": 30, "Todo": None}
 POR_PAGINA = 50
-ESTADOS_HISTORIAL = {"Todas": None, "Vigentes": False, "Anuladas": True}
+ESTADOS_HISTORIAL = ("Todas", "Vigentes", "Anuladas", "Papelera")
 
 
 class TiendaApp(ctk.CTk):
@@ -276,8 +276,8 @@ class TiendaApp(ctk.CTk):
         self.tabla = ttk.Treeview(tarjeta, columns=columnas, show="headings", style="Tienda.Treeview",
                                   selectmode="browse", height=5)
         self.tabla.grid(row=0, column=0, sticky="nsew", padx=(11, 0), pady=11)
-        for nombre, titulo, ancho in zip(columnas, ("Fecha y hora", "Producto", "Precio unitario", "Cant.", "Total", "Estado"),
-                                        (121, 130, 98, 48, 101, 76)):
+        for nombre, titulo, ancho in zip(columnas, ("Fecha y hora", "Producto", "P. unitario", "Cant.", "Total", "Estado"),
+                                        (121, 130, 98, 48, 101, 91)):
             alineacion = "e" if nombre in ("precio", "cantidad", "total") else "w"
             self.tabla.heading(nombre, text=titulo, anchor=alineacion)
             self.tabla.column(nombre, width=ancho, minwidth=ancho // 2, anchor=alineacion, stretch=nombre == "producto")
@@ -297,10 +297,12 @@ class TiendaApp(ctk.CTk):
         self.resultados.grid(row=0, column=0, sticky="w")
         self.detalle = self._boton(pie, "Ver detalle", self._abrir_detalle, width=95, state="disabled")
         self.detalle.grid(row=0, column=1, padx=(4, 0))
+        self.boton_papelera = self._boton(pie, "Eliminar", self._gestionar_papelera, width=92, state="disabled")
+        self.boton_papelera.grid(row=0, column=2, padx=(4, 0))
         self.anterior = self._boton(pie, "Anterior", lambda: self._mover_pagina(-1), width=78)
-        self.anterior.grid(row=0, column=2, padx=(4, 0))
+        self.anterior.grid(row=0, column=3, padx=(4, 0))
         self.siguiente = self._boton(pie, "Siguiente", lambda: self._mover_pagina(1), width=78)
-        self.siguiente.grid(row=0, column=3, padx=(4, 0))
+        self.siguiente.grid(row=0, column=4, padx=(4, 0))
 
     @staticmethod
     def _periodos(padre, inicial, al_seleccionar, valores=PERIODOS, ancho=132):
@@ -516,47 +518,55 @@ class TiendaApp(ctk.CTk):
                 row=fila * 2 + 1, column=0, sticky="w", pady=(0, 3)
             )
 
-    def _ventas_periodo(self, selector, *, solo_vigentes=False):
+    def _ventas_periodo(self, selector, *, solo_vigentes=False, en_papelera=False):
         cantidad_dias = PERIODOS[selector.get()]
         if cantidad_dias is None:
-            return self.tienda.consultar(solo_vigentes=solo_vigentes)
+            return self.tienda.consultar(solo_vigentes=solo_vigentes, en_papelera=en_papelera)
         hoy = date.today()
-        return self.tienda.consultar(hoy - timedelta(days=cantidad_dias - 1), hoy, solo_vigentes=solo_vigentes)
+        return self.tienda.consultar(
+            hoy - timedelta(days=cantidad_dias - 1), hoy, solo_vigentes=solo_vigentes, en_papelera=en_papelera,
+        )
 
     def _programar_busqueda(self, *_):
         if self._busqueda_pendiente is not None:
             self.after_cancel(self._busqueda_pendiente)
         self._busqueda_pendiente = self.after(180, self._recargar_historial)
 
-    def _recargar_historial(self):
+    def _recargar_historial(self, mantener_pagina=False):
         if self._busqueda_pendiente is not None:
             self.after_cancel(self._busqueda_pendiente)
         self._busqueda_pendiente = None
+        seleccion = self.estado_historial.get()
         try:
-            ventas = self._ventas_periodo(self.periodo_historial)
+            ventas = self._ventas_periodo(
+                self.periodo_historial, solo_vigentes=seleccion == "Vigentes", en_papelera=seleccion == "Papelera",
+            )
         except ErrorDatos as error:
             self._estado(str(error), ERROR)
             return
         consulta = texto_busqueda(self.buscar.get().strip())
-        seleccion = ESTADOS_HISTORIAL[self.estado_historial.get()]
         if consulta.startswith("#"):
             ventas = [venta for venta in ventas if str(venta.id) == consulta[1:].strip()]
         else:
             ventas = [venta for venta in ventas if consulta in texto_busqueda(venta.producto)]
-        self._historial = [venta for venta in ventas if seleccion is None or bool(venta.anulada_en) == seleccion]
-        self.pagina = 0
+        self._historial = [venta for venta in ventas if seleccion != "Anuladas" or venta.anulada_en]
+        ultima_pagina = max(0, (len(self._historial) - 1) // POR_PAGINA)
+        self.pagina = min(self.pagina, ultima_pagina) if mantener_pagina else 0
         self._mostrar_historial()
 
     def _mostrar_historial(self):
         self.tabla.delete(*self.tabla.get_children())
+        papelera = self.estado_historial.get() == "Papelera"
+        self.tabla.heading("fecha", text="Eliminada el" if papelera else "Fecha y hora")
         inicio = self.pagina * POR_PAGINA
         fin = inicio + POR_PAGINA
         pagina = self._historial[inicio:fin]
         for fila, venta in enumerate(pagina):
-            etiquetas = ("anulada",) if venta.anulada_en else (("alterno",) if fila % 2 else ())
+            fecha = venta.eliminada_en or venta.fecha
+            etiquetas = ("anulada",) if venta.anulada_en or venta.eliminada_en else (("alterno",) if fila % 2 else ())
             self.tabla.insert("", "end", iid=str(venta.id), values=(
-                formatear_fecha(venta.fecha), venta.producto, formatear_dinero(venta.precio_centavos),
-                venta.cantidad, formatear_dinero(venta.total_centavos), "Anulada" if venta.anulada_en else "Vigente",
+                formatear_fecha(fecha), venta.producto, formatear_dinero(venta.precio_centavos),
+                venta.cantidad, formatear_dinero(venta.total_centavos), venta.estado,
             ), tags=etiquetas)
         cantidad = len(self._historial)
         texto = f"{inicio + 1}–{inicio + len(pagina)} de {cantidad} ventas" if cantidad else "No se encontraron ventas."
@@ -567,16 +577,60 @@ class TiendaApp(ctk.CTk):
         self._actualizar_detalle()
 
     def _actualizar_detalle(self):
-        self.detalle.configure(state="normal" if self.tabla.selection() else "disabled")
+        estado = "normal" if self.tabla.selection() else "disabled"
+        papelera = self.estado_historial.get() == "Papelera"
+        self.detalle.configure(state=estado)
+        self.boton_papelera.configure(
+            state=estado, text="Restaurar" if papelera else "Eliminar",
+            fg_color=VERDE_CLARO if papelera else "#fff0ef",
+            hover_color="#cfeee6" if papelera else "#fbdedb",
+            text_color=VERDE_HOVER if papelera else ERROR,
+        )
 
-    def _abrir_detalle(self):
+    def _venta_seleccionada(self):
         seleccion = self.tabla.selection()
         if not seleccion:
-            return
+            return None
         try:
-            venta = self.tienda.obtener_venta(int(seleccion[0]))
+            return self.tienda.obtener_venta(int(seleccion[0]))
         except ErrorDatos as error:
             self._estado(str(error), ERROR)
+            return None
+
+    def _gestionar_papelera(self):
+        venta = self._venta_seleccionada()
+        if venta is None:
+            return
+        restaurar = self.estado_historial.get() == "Papelera"
+        if restaurar != bool(venta.eliminada_en):
+            self._recargar_historial(mantener_pagina=True)
+            self._estado("El estado de la venta cambió. Selecciónala de nuevo.")
+            return
+
+        accion = "Restaurar venta" if restaurar else "Eliminar venta"
+        resumen = f"Venta #{venta.id} · {self._nombre_corto(venta.producto, 55)} · {formatear_dinero(venta.total_centavos)}"
+        efecto = (
+            "Volverá al historial con su estado anterior."
+            if restaurar else "Saldrá del historial y de los totales. Puedes recuperarla desde Estado → Papelera."
+        )
+        if not messagebox.askyesno(accion, f"{resumen}\n\n{efecto}\n\n¿Continuar?", default="no", parent=self):
+            return
+        try:
+            if restaurar:
+                self.tienda.restaurar_venta(venta.id)
+            else:
+                self.tienda.eliminar_venta(venta.id)
+        except ErrorDatos as error:
+            self._recargar_historial(mantener_pagina=True)
+            self._estado(str(error), ERROR)
+            return
+        self._recargar_historial(mantener_pagina=True)
+        mensaje = "restaurada en el historial" if restaurar else "enviada a la papelera"
+        self._estado(f"Venta #{venta.id} {mensaje}.", VERDE_HOVER)
+
+    def _abrir_detalle(self):
+        venta = self._venta_seleccionada()
+        if venta is None:
             return
 
         detalle = ctk.CTkToplevel(self, fg_color=FONDO)
@@ -588,9 +642,8 @@ class TiendaApp(ctk.CTk):
         tarjeta.grid(row=0, column=0, padx=18, pady=18, sticky="nsew")
         tarjeta.grid_columnconfigure(0, weight=1)
         self._texto(tarjeta, f"Venta #{venta.id}", 22, negrita=True).grid(row=0, column=0, sticky="w", padx=15, pady=(13, 0))
-        estado = "Anulada" if venta.anulada_en else "Vigente"
-        color_estado = ERROR if venta.anulada_en else VERDE_HOVER
-        self._texto(tarjeta, f"{estado} · {formatear_fecha(venta.fecha)}", 13, color_estado).grid(
+        color_estado = ERROR if venta.anulada_en or venta.eliminada_en else VERDE_HOVER
+        self._texto(tarjeta, f"{venta.estado} · {formatear_fecha(venta.fecha)}", 13, color_estado).grid(
             row=1, column=0, sticky="w", padx=15, pady=(1, 8)
         )
         self._texto(tarjeta, venta.producto, 15, negrita=True, wraplength=410, justify="left").grid(
@@ -602,8 +655,13 @@ class TiendaApp(ctk.CTk):
         self._texto(tarjeta, formatear_dinero(venta.total_centavos), 22, negrita=True).grid(
             row=4, column=0, sticky="w", padx=15, pady=(1, 9)
         )
+        notas = []
         if venta.anulada_en:
-            self._texto(tarjeta, f"Motivo · {venta.motivo_anulacion}", 13, ERROR, wraplength=410, justify="left").grid(
+            notas.append(f"Motivo de anulación · {venta.motivo_anulacion}")
+        if venta.eliminada_en:
+            notas.append(f"Eliminada el {formatear_fecha(venta.eliminada_en)}")
+        if notas:
+            self._texto(tarjeta, "\n".join(notas), 13, ERROR, wraplength=410, justify="left").grid(
                 row=5, column=0, sticky="w", padx=15
             )
         acciones = ctk.CTkFrame(tarjeta, fg_color="transparent")
@@ -622,7 +680,7 @@ class TiendaApp(ctk.CTk):
             aviso.configure(text="Comprobante copiado.", text_color=VERDE_HOVER)
 
         self._boton(acciones, "Copiar comprobante", copiar, principal=True, width=155).pack(side="left")
-        if not venta.anulada_en:
+        if not venta.anulada_en and not venta.eliminada_en:
             self._controles_anulacion(detalle, venta, tarjeta, acciones)
         self._boton(acciones, "Cerrar", detalle.destroy, width=64).pack(side="left", padx=(4, 0))
         detalle.bind("<Escape>", lambda evento: detalle.destroy())
