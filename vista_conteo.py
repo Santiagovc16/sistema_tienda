@@ -2,13 +2,15 @@ from tkinter import StringVar, messagebox
 
 import customtkinter as ctk
 
+from estilo_tienda import ACENTO, AVISO, CONTROL, ERROR, FONDO, OPCIONES_SEGMENTOS, SUAVE
+
 from cierre_caja import BILLETES, MONEDAS, contar_efectivo, resultado_caja
 from gestor_ventas import ErrorDatos, formatear_dinero, monto_no_negativo
 
 
 class VistaConteo(ctk.CTkToplevel):
     def __init__(self, app, control, dia, resumen, al_guardar):
-        super().__init__(app, fg_color="#eef3f8")
+        super().__init__(app, fg_color=FONDO)
         self.app = app
         self.control = control
         self.dia = dia
@@ -43,13 +45,12 @@ class VistaConteo(ctk.CTkToplevel):
         panel.pack(padx=14, pady=14, fill="both", expand=True)
         panel.grid_columnconfigure(0, weight=1)
         self.app._texto(panel, "Contar y cerrar caja", 22, negrita=True).grid(row=0, column=0, sticky="w", padx=14, pady=(10, 0))
-        self.app._texto(panel, f"{self.dia:%d/%m/%Y} · Cuenta el dinero del cajón. Si quedó vacío, escribe 0.", 13, "#4b6073").grid(
+        self.app._texto(panel, f"{self.dia:%d/%m/%Y} · Cuenta el dinero del cajón. Si quedó vacío, escribe 0.", 13, SUAVE).grid(
             row=1, column=0, sticky="w", padx=14, pady=(0, 7),
         )
         ctk.CTkSegmentedButton(
             panel, variable=self.modo, values=["Billetes y monedas", "Escribir total"], command=lambda _: self._cambiar_modo(),
-            fg_color="#29465f", selected_color="#08776e", selected_hover_color="#065e57", unselected_color="#29465f",
-            unselected_hover_color="#25445f", text_color="#ffffff",
+            **OPCIONES_SEGMENTOS,
         ).grid(row=2, column=0, sticky="w", padx=14)
 
         self.por_piezas = ctk.CTkFrame(panel, fg_color="transparent")
@@ -72,16 +73,16 @@ class VistaConteo(ctk.CTkToplevel):
         self.entrada_total.configure(width=154, height=33)
         self.entrada_total.pack(anchor="w")
 
-        comparacion = ctk.CTkFrame(panel, corner_radius=8, fg_color="#edf3f8")
+        comparacion = ctk.CTkFrame(panel, corner_radius=8, fg_color=CONTROL)
         comparacion.grid(row=4, column=0, sticky="ew", padx=14, pady=(1, 4))
         comparacion.grid_columnconfigure((0, 1, 2), weight=1, uniform="conteo")
         self.cifras = []
         for columna, titulo in enumerate(("Según el sistema", "Dinero contado", "Resultado")):
-            self.app._texto(comparacion, titulo, 12, "#4b6073", negrita=True).grid(row=0, column=columna, sticky="w", padx=8, pady=(3, 0))
+            self.app._texto(comparacion, titulo, 12, SUAVE, negrita=True).grid(row=0, column=columna, sticky="w", padx=8, pady=(3, 0))
             cifra = self.app._texto(comparacion, "—", 15, negrita=True)
             cifra.grid(row=1, column=columna, sticky="w", padx=8, pady=(0, 4))
             self.cifras.append(cifra)
-        self.pendientes = self.app._texto(panel, "", 12, "#8b341d", wraplength=490, justify="left")
+        self.pendientes = self.app._texto(panel, "", 12, AVISO, wraplength=490, justify="left")
         self.pendientes.grid(row=5, column=0, sticky="w", padx=14)
         self.app._texto(panel, "Observación del cierre (opcional)", 12, negrita=True).grid(row=6, column=0, sticky="w", padx=14)
         nota = self.app._entrada(panel, self.nota, "")
@@ -91,7 +92,7 @@ class VistaConteo(ctk.CTkToplevel):
         for actual, siguiente in zip(recorrido, recorrido[1:]):
             actual.bind("<Return>", lambda _, destino=siguiente: destino.focus_set())
         self.entrada_total.bind("<Return>", lambda _: nota.focus_set())
-        self.aviso = self.app._texto(panel, "", 12, "#a12c2b", wraplength=490, height=17, justify="left")
+        self.aviso = self.app._texto(panel, "", 12, ERROR, wraplength=490, height=17, justify="left")
         self.aviso.grid(row=8, column=0, sticky="w", padx=14)
 
         acciones = ctk.CTkFrame(panel, fg_color="transparent")
@@ -112,7 +113,7 @@ class VistaConteo(ctk.CTkToplevel):
             entrada = self.app._entrada(panel, self.cantidades[valor], "")
             entrada.configure(height=26, width=54, justify="right")
             entrada.grid(row=fila, column=1, pady=1)
-            subtotal = self.app._texto(panel, "—", 12, "#4b6073", width=84, anchor="e")
+            subtotal = self.app._texto(panel, "—", 12, SUAVE, width=84, anchor="e")
             subtotal.grid(row=fila, column=2, sticky="e", padx=(4, 0))
             self._subtotales[valor] = subtotal
             entradas.append(entrada)
@@ -155,7 +156,7 @@ class VistaConteo(ctk.CTkToplevel):
         texto = resultado_caja(diferencia) if diferencia is not None else "Por contar"
         self.cifras[0].configure(text=formatear_dinero(esperado))
         self.cifras[1].configure(text=formatear_dinero(contado) if contado is not None else "—")
-        self.cifras[2].configure(text=texto, text_color="#4b6073" if diferencia is None else "#a12c2b" if diferencia else "#065e57")
+        self.cifras[2].configure(text=texto, text_color=SUAVE if diferencia is None else ERROR if diferencia else ACENTO)
         self.pendientes.configure(text="\n".join(self._pendientes()))
         self.guardar.configure(state="normal" if contado is not None else "disabled")
 

@@ -5,6 +5,11 @@ from tkinter import Canvas, StringVar, ttk
 
 import customtkinter as ctk
 
+from estilo_tienda import (
+    ACENTO, ACENTO_FONDO, AVISO, AVISO_FONDO, BORDE, CONTROL, CONTROL_HOVER, ERROR, FONDO, FUENTE,
+    PRINCIPAL, SELECCION, SERIE_BARRAS, SUAVE, SUPERFICIE, TEXTO, color_activo, colorear_filas,
+)
+
 from analisis_ventas import (
     ALERTAS, DIAS_HISTORIAL, DIAS_MINIMOS_HISTORIAL, DIAS_MINIMOS_VENTA, REVISION, estimar_reposicion, mas_vendidos,
 )
@@ -45,23 +50,25 @@ class VistaResumen(ctk.CTkFrame):
         for columna, titulo in enumerate(("Total vendido", "Ventas registradas", "Promedio por venta")):
             tarjeta = self.app._tarjeta(indicadores)
             tarjeta.grid(row=0, column=columna, sticky="nsew", padx=(0, 8) if columna < 2 else 0)
-            self.app._texto(tarjeta, titulo, 12, "#4b6073", negrita=True).pack(anchor="w", padx=12, pady=(7, 0))
+            if columna == 0:
+                tarjeta.configure(fg_color=ACENTO_FONDO)
+            self.app._texto(tarjeta, titulo, 12, SUAVE, negrita=True).pack(anchor="w", padx=12, pady=(7, 0))
             cifra = self.app._texto(tarjeta, "—", 21, negrita=True)
             cifra.pack(anchor="w", padx=12, pady=(0, 7))
             self.metricas.append(cifra)
 
-        aviso = self.app._tarjeta(self)
+        aviso = self.panel_alerta = self.app._tarjeta(self)
         aviso.grid(row=2, column=0, sticky="ew", pady=(0, 3))
         aviso.grid_columnconfigure(0, weight=1)
-        self.alerta = self.app._texto(aviso, "", 13, "#4b6073", negrita=True, wraplength=440, justify="left")
+        self.alerta = self.app._texto(aviso, "", 13, SUAVE, negrita=True, wraplength=440, justify="left")
         self.alerta.grid(row=0, column=0, sticky="w", padx=11, pady=5)
         self.app._boton(aviso, "Ver reposición", self._abrir_reposicion, width=109).grid(row=0, column=1, padx=7, pady=5)
 
         self.paneles = ctk.CTkTabview(
-            self, fg_color="#eef3f8", border_width=0,
-            segmented_button_fg_color="#29465f", segmented_button_selected_color="#08776e",
-            segmented_button_selected_hover_color="#065e57", segmented_button_unselected_color="#29465f",
-            segmented_button_unselected_hover_color="#25445f", text_color="#ffffff",
+            self, fg_color=FONDO, border_width=0,
+            segmented_button_fg_color=CONTROL, segmented_button_selected_color=SELECCION,
+            segmented_button_selected_hover_color=SELECCION, segmented_button_unselected_color=CONTROL,
+            segmented_button_unselected_hover_color=CONTROL_HOVER, text_color=TEXTO,
         )
         self.paneles.grid(row=3, column=0, sticky="nsew")
         self._crear_ventas(self.paneles.add("Ventas"))
@@ -76,7 +83,7 @@ class VistaResumen(ctk.CTkFrame):
         grafico.grid_columnconfigure(0, weight=1)
         grafico.grid_rowconfigure(1, weight=1)
         self.app._texto(grafico, "Ventas de los últimos 7 días", 14, negrita=True).grid(row=0, column=0, sticky="w", padx=10, pady=(8, 0))
-        self.grafico = Canvas(grafico, bg="#ffffff", highlightthickness=0, width=215, height=90)
+        self.grafico = Canvas(grafico, bg=color_activo(SUPERFICIE), highlightthickness=0, width=215, height=90)
         self.grafico.grid(row=1, column=0, sticky="nsew", padx=8, pady=(3, 8))
         self.grafico.bind("<Configure>", lambda _: self._dibujar_grafico())
 
@@ -111,12 +118,10 @@ class VistaResumen(ctk.CTkFrame):
             ("nombre", "Producto", 143, "w"), ("stock", "Existencias", 88, "e"), ("ritmo", "Unid./día", 76, "e"),
             ("dias", "Días estimados", 99, "e"), ("estado", "Estado", 124, "w"),
         ))
-        self.reposicion.tag_configure("critico", foreground="#a12c2b")
-        self.reposicion.tag_configure("alerta", foreground="#8b341d")
         self.reposicion.bind("<<TreeviewSelect>>", lambda _: self._seleccion_reposicion())
         self.reposicion.bind("<Double-1>", lambda evento: self._ver_inventario() if self.reposicion.identify_row(evento.y) else None)
         self.reposicion.bind("<Return>", lambda _: self._ver_inventario())
-        self.base_prevision = self.app._texto(panel, "", 12, "#4b6073", wraplength=584, justify="left")
+        self.base_prevision = self.app._texto(panel, "", 12, SUAVE, wraplength=584, justify="left")
         self.base_prevision.grid(row=2, column=0, sticky="w", pady=(4, 0))
 
     @staticmethod
@@ -130,7 +135,7 @@ class VistaResumen(ctk.CTkFrame):
         barra = ttk.Scrollbar(padre, orient="vertical", command=tabla.yview)
         barra.grid(row=fila, column=1, sticky="ns", padx=(0, 7), pady=(5, 7))
         tabla.configure(yscrollcommand=barra.set)
-        tabla.tag_configure("alterno", background="#f3f7fb")
+        colorear_filas(tabla)
         return tabla
 
     def actualizar(self):
@@ -139,7 +144,7 @@ class VistaResumen(ctk.CTkFrame):
             ventas = self.app._ventas_periodo(self.periodo, solo_vigentes=True)
             self._ventas_recientes = self.app.tienda.consultar(hoy - timedelta(days=DIAS_HISTORIAL), hoy, solo_vigentes=True)
         except ErrorDatos as error:
-            self.app._estado(str(error), "#a12c2b")
+            self.app._estado(str(error), ERROR)
             return
         self._hoy = hoy
         total = sum(venta.total_centavos for venta in ventas)
@@ -195,7 +200,8 @@ class VistaResumen(ctk.CTkFrame):
             texto = f"Reposición · {sum(conteo[estado] for estado in REVISION)} productos por revisar"
         else:
             texto = "Reposición · Sin alertas detectadas"
-        self.alerta.configure(text=texto, text_color="#a12c2b" if detalles else "#4b6073")
+        self.panel_alerta.configure(fg_color=AVISO_FONDO if detalles else SUPERFICIE)
+        self.alerta.configure(text=texto, text_color=AVISO if detalles else SUAVE)
         if self._catalogo:
             guardado = datetime.fromtimestamp(self._catalogo.sello[0] / 1_000_000_000).strftime("%d/%m/%Y %H:%M")
             fuente = f"Excel guardado el {guardado} · {dias} días completos de historial."
@@ -267,11 +273,21 @@ class VistaResumen(ctk.CTkFrame):
         pico = max(max(n for _, n in self._movimientos), 1)
         piso = alto - 28
         paso = (ancho - 10) / 7
-        self.grafico.create_line(5, piso, ancho - 5, piso, fill="#dce5ed")
+        tinta_linea = color_activo(BORDE)
+        for fraccion in (0.25, 0.5, 0.75, 1):
+            nivel = piso - (piso - 24) * fraccion
+            self.grafico.create_line(5, nivel, ancho - 5, nivel, fill=tinta_linea, dash=(2, 4))
+        self.grafico.create_line(5, piso, ancho - 5, piso, fill=tinta_linea)
         for indice, (dia, cantidad) in enumerate(self._movimientos):
             x = 5 + paso * (indice + 0.5)
-            barra = min(15, paso * 0.29)
+            barra = min(16, paso * 0.27)
             altura = max(2, int((piso - 24) * cantidad / pico))
-            self.grafico.create_rectangle(x - barra, piso - altura, x + barra, piso, fill="#08776e" if cantidad else "#dce5ed", width=0)
-            self.grafico.create_text(x, piso - altura - 10, text=str(cantidad), fill="#4b6073", font=("Segoe UI", 9))
-            self.grafico.create_text(x, piso + 13, text=dia.strftime("%d/%m"), fill="#132339", font=("Segoe UI", 8))
+            hoy = dia == self._hoy
+            color = PRINCIPAL if hoy else SERIE_BARRAS
+            self.grafico.create_rectangle(x - barra, piso - altura, x + barra, piso, fill=color_activo(color) if cantidad else tinta_linea, width=0)
+            self.grafico.create_text(x, piso - altura - 11, text=str(cantidad), fill=color_activo(TEXTO if hoy else SUAVE), font=(FUENTE, 9))
+            self.grafico.create_text(x, piso + 13, text=dia.strftime("%d/%m"), fill=color_activo(ACENTO if hoy else SUAVE), font=(FUENTE, 8))
+
+    def actualizar_apariencia(self):
+        self.grafico.configure(bg=color_activo(SUPERFICIE))
+        self._dibujar_grafico()

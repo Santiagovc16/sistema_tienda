@@ -3,6 +3,8 @@ from tkinter import StringVar, messagebox, ttk
 
 import customtkinter as ctk
 
+from estilo_tienda import ACENTO, ACENTO_FONDO, AVISO, ENTRADA, ERROR, FONDO, FUENTE, OPCIONES_SEGMENTOS, SUAVE, TEXTO, colorear_filas
+
 from cierre_caja import ControlCaja, resultado_caja
 from gestor_ventas import ErrorDatos, formatear_dinero, formatear_fecha
 from vista_conteo import VistaConteo
@@ -41,8 +43,10 @@ class VistaCierre(ctk.CTkFrame):
         for columna, titulo in enumerate(("Efectivo esperado", "Último efectivo contado", "Resultado del último cierre")):
             tarjeta = self.app._tarjeta(indicadores)
             tarjeta.grid(row=0, column=columna, sticky="nsew", padx=(0, 7) if columna < 2 else 0)
-            self.app._texto(tarjeta, titulo, 12, "#4b6073", negrita=True).pack(anchor="w", padx=10, pady=(7, 0))
-            valor = self.app._texto(tarjeta, "—", 18, "#132339", negrita=True, wraplength=185, justify="left")
+            if columna == 0:
+                tarjeta.configure(fg_color=ACENTO_FONDO)
+            self.app._texto(tarjeta, titulo, 12, SUAVE, negrita=True).pack(anchor="w", padx=10, pady=(7, 0))
+            valor = self.app._texto(tarjeta, "—", 18, TEXTO, negrita=True, wraplength=185, justify="left")
             valor.pack(anchor="w", padx=10, pady=(0, 7))
             self.indicadores.append(valor)
 
@@ -63,11 +67,11 @@ class VistaCierre(ctk.CTkFrame):
             fila += 1
             for etiqueta in etiquetas:
                 self.app._texto(detalle, etiqueta, 12, height=19).grid(row=fila, column=0, sticky="w", padx=(10, 4))
-                importe = self.app._texto(detalle, "—", 12, "#132339", negrita=True, width=90, height=19, anchor="e")
+                importe = self.app._texto(detalle, "—", 12, TEXTO, negrita=True, width=90, height=19, anchor="e")
                 importe.grid(row=fila, column=1, sticky="e", padx=(3, 10))
                 self.importes.append(importe)
                 fila += 1
-        self.nota_caja = self.app._texto(detalle, "", 12, "#8b341d", height=18, wraplength=215, justify="left")
+        self.nota_caja = self.app._texto(detalle, "", 12, AVISO, height=18, wraplength=215, justify="left")
         self.nota_caja.grid(row=fila, column=0, columnspan=2, sticky="w", padx=10, pady=(3, 5))
 
         actividad = self.app._tarjeta(cuerpo)
@@ -76,8 +80,7 @@ class VistaCierre(ctk.CTkFrame):
         actividad.grid_rowconfigure(1, weight=1)
         ctk.CTkSegmentedButton(
             actividad, variable=self.modo, values=["Entradas y retiros", "Cierres guardados"], command=lambda _: self._mostrar_tabla(),
-            fg_color="#29465f", unselected_color="#29465f", unselected_hover_color="#25445f",
-            selected_color="#08776e", selected_hover_color="#065e57", text_color="#ffffff",
+            **OPCIONES_SEGMENTOS,
         ).grid(
             row=0, column=0, columnspan=2, sticky="w", padx=8, pady=7,
         )
@@ -91,6 +94,7 @@ class VistaCierre(ctk.CTkFrame):
         barra_scroll = ttk.Scrollbar(actividad, orient="vertical", command=self.tabla.yview)
         barra_scroll.grid(row=1, column=1, sticky="ns", padx=(0, 7), pady=(0, 7))
         self.tabla.configure(yscrollcommand=barra_scroll.set)
+        colorear_filas(self.tabla)
         self.tabla.bind("<Double-1>", lambda evento: self._ver_detalle() if self.tabla.identify_row(evento.y) else None)
         self.tabla.bind("<Return>", lambda _: self._ver_detalle())
         self.tabla.bind("<<TreeviewSelect>>", lambda _: self._activar_detalle())
@@ -98,7 +102,7 @@ class VistaCierre(ctk.CTkFrame):
         self.boton_detalle.grid(row=2, column=0, sticky="e", padx=7, pady=(0, 5))
         acciones = ctk.CTkFrame(self, fg_color="transparent")
         acciones.grid(row=3, column=0, sticky="ew", pady=(7, 0))
-        self.info = self.app._texto(acciones, "", 12, "#4b6073", wraplength=570, justify="left")
+        self.info = self.app._texto(acciones, "", 12, SUAVE, wraplength=570, justify="left")
         self.info.grid(row=0, column=0, columnspan=3, sticky="w")
         self.app._boton(acciones, "Fondo de cambio", self._base, width=117).grid(row=1, column=0, padx=(0, 5))
         self.app._boton(acciones, "Registrar entrada o retiro", self._movimiento, width=169).grid(row=1, column=1, padx=(0, 5))
@@ -112,12 +116,12 @@ class VistaCierre(ctk.CTkFrame):
         try:
             dia = datetime.strptime(self.fecha.get().strip(), "%d/%m/%Y").date()
         except ValueError:
-            self.info.configure(text="Escribe una fecha válida con el formato DD/MM/AAAA.", text_color="#a12c2b")
+            self.info.configure(text="Escribe una fecha válida con el formato DD/MM/AAAA.", text_color=ERROR)
             return False
         try:
             self.resumen, self.movimientos, self.cierres = self.control.consultar(dia)
         except (ErrorDatos, ValueError) as error:
-            self.info.configure(text=str(error), text_color="#a12c2b")
+            self.info.configure(text=str(error), text_color=ERROR)
             return False
         self.dia = dia
         r = self.resumen
@@ -126,7 +130,7 @@ class VistaCierre(ctk.CTkFrame):
         resultado = resultado_caja(ultimo.diferencia) if ultimo else "Por contar"
         for widget, texto in zip(self.indicadores, (formatear_dinero(r.esperado), contado, resultado)):
             widget.configure(text=texto)
-        color = "#132339" if ultimo is None else "#a12c2b" if ultimo.diferencia else "#065e57"
+        color = TEXTO if ultimo is None else ERROR if ultimo.diferencia else ACENTO
         self.indicadores[2].configure(text_color=color)
         for widget, valor in zip(self.importes, (r.base, r.efectivo, r.entradas, r.salidas, r.ventas, r.transferencia, r.tarjeta, r.sin_registrar)):
             widget.configure(text=formatear_dinero(valor))
@@ -141,7 +145,7 @@ class VistaCierre(ctk.CTkFrame):
             detalle += " · Hubo cambios después del último cierre. Revisa y vuelve a contar."
         else:
             detalle += f" · Último cierre {formatear_fecha(ultimo.fecha)}"
-        self.info.configure(text=detalle, text_color="#4b6073")
+        self.info.configure(text=detalle, text_color=SUAVE)
         self._mostrar_tabla()
         return True
 
@@ -193,10 +197,10 @@ class VistaCierre(ctk.CTkFrame):
                 texto += f"\n{cantidad} × {formatear_dinero(valor * 100)[:-3]} · {formatear_dinero(valor * cantidad * 100)}"
             if c.conteo.otros:
                 texto += f"\nOtros importes · {formatear_dinero(c.conteo.otros)}"
-        ventana = ctk.CTkToplevel(self.app, fg_color="#eef3f8")
+        ventana = ctk.CTkToplevel(self.app, fg_color=FONDO)
         ventana.title("Detalle del cierre")
         ventana.transient(self.app)
-        papel = ctk.CTkTextbox(ventana, width=430, height=340, font=("Segoe UI", 13), wrap="word")
+        papel = ctk.CTkTextbox(ventana, width=430, height=340, font=(FUENTE, 13), wrap="word", fg_color=ENTRADA, text_color=TEXTO)
         papel.pack(fill="both", expand=True, padx=14, pady=(14, 5))
         papel.insert("1.0", texto)
         papel.configure(state="disabled")
@@ -217,30 +221,30 @@ class VistaCierre(ctk.CTkFrame):
 
     def _formulario(self, titulo, campos, guardar, descripcion=""):
         dia = self.dia
-        ventana = ctk.CTkToplevel(self.app, fg_color="#eef3f8")
+        ventana = ctk.CTkToplevel(self.app, fg_color=FONDO)
         ventana.title(titulo)
         ventana.transient(self.app)
         ventana.resizable(False, False)
         panel = self.app._tarjeta(ventana)
         panel.pack(padx=14, pady=14, fill="both", expand=True)
         self.app._texto(panel, titulo, 19, negrita=True).pack(anchor="w", padx=14, pady=(10, 0))
-        self.app._texto(panel, f"Caja del {dia:%d/%m/%Y}", 13, "#4b6073").pack(anchor="w", padx=14)
+        self.app._texto(panel, f"Caja del {dia:%d/%m/%Y}", 13, SUAVE).pack(anchor="w", padx=14)
         if descripcion:
-            self.app._texto(panel, descripcion, 13, "#4b6073", wraplength=315, justify="left").pack(anchor="w", padx=14, pady=(2, 0))
+            self.app._texto(panel, descripcion, 13, SUAVE, wraplength=315, justify="left").pack(anchor="w", padx=14, pady=(2, 0))
         variables = []
         entradas = []
         for etiqueta, valor in campos:
             variable = StringVar(ventana, value=valor[0] if isinstance(valor, tuple) else valor)
             self.app._texto(panel, etiqueta, 12, negrita=True).pack(anchor="w", padx=14, pady=(4, 0))
             if isinstance(valor, tuple):
-                ctk.CTkSegmentedButton(panel, values=list(valor), variable=variable).pack(fill="x", padx=14)
+                ctk.CTkSegmentedButton(panel, values=list(valor), variable=variable, **OPCIONES_SEGMENTOS).pack(fill="x", padx=14)
             else:
                 entrada = self.app._entrada(panel, variable, "")
                 entrada.configure(width=315)
                 entrada.pack(fill="x", padx=14)
                 entradas.append(entrada)
             variables.append(variable)
-        aviso = self.app._texto(panel, "", 12, "#a12c2b", wraplength=310, justify="left", height=20)
+        aviso = self.app._texto(panel, "", 12, ERROR, wraplength=310, justify="left", height=20)
         aviso.pack(anchor="w", padx=14)
 
         def aceptar():
@@ -288,4 +292,4 @@ class VistaCierre(ctk.CTkFrame):
     def _cierre_guardado(self, cierre):
         self.modo.set("Cierres guardados")
         self.actualizar()
-        self.app._estado(f"Cierre guardado · {resultado_caja(cierre.diferencia)}", "#065e57")
+        self.app._estado(f"Cierre guardado · {resultado_caja(cierre.diferencia)}", ACENTO)

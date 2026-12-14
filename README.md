@@ -20,6 +20,8 @@ python -m venv .venv
 
 También puedes ejecutar `main.py` para usar la interfaz de consola. En la ventana de Windows, `F2` abre Caja, `F3` abre Historial, `F4` abre Resumen, `F5` abre Inventario y `F6` abre Cierre de caja. En Caja, puedes usar Enter para avanzar por los campos y guardar desde Cantidad.
 
+En **Apariencia**, al pie del menú lateral, puedes elegir **Claro** u **Oscuro**. La aplicación recuerda tu elección al volver a abrirla. El encabezado muestra la hora del equipo y la tarifa vigente del inventario.
+
 ## Consultar inventario y vender
 
 - Abre **Inventario** con `F5`. Usa **Cargar Excel** para seleccionar `INVENTARIO1.1.xlsx` u otro `.xlsx` con los encabezados **Producto**, **Cantidad**, **Precio venta** y **Noche**. El programa busca el archivo inicial en Descargas y recuerda la ubicación elegida.
@@ -56,7 +58,7 @@ También puedes ejecutar `main.py` para usar la interfaz de consola. En la venta
 
 ## Importar Excel
 
-Usa **Importar Excel** y selecciona un archivo `.xlsx`. La aplicación lee la hoja `Ventas` si existe. En los demás casos usa la primera hoja. En la primera fila incluye los encabezados de la tabla.
+Usa **Importar ventas** y selecciona un archivo `.xlsx`. La aplicación lee la hoja `Ventas` si existe. En los demás casos usa la primera hoja. En la primera fila incluye los encabezados de la tabla.
 
 | Fecha | Producto | Precio unitario | Cantidad |
 | --- | --- | --- | --- |
@@ -78,7 +80,7 @@ Instala [Inno Setup 6 o 7](https://jrsoftware.org/inno-setup/downloads) y prepar
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install pyinstaller==6.22.3
-.\instalador\compilar.ps1 -Python .\.venv\Scripts\python.exe -Version 1.8.0
+.\instalador\compilar.ps1 -Python .\.venv\Scripts\python.exe -Version 1.9.0
 ```
 
 El instalador y su suma SHA-256 se generan en `dist\`. Al subir una etiqueta con el formato `v1.0.0`, GitHub Actions compila, prueba la instalación y publica ambos archivos en Releases. También puedes ejecutar el flujo **Instalador de Windows** manualmente con una etiqueta existente.

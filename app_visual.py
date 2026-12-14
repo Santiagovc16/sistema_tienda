@@ -6,6 +6,11 @@ from tkinter import Frame, Misc, StringVar, filedialog, messagebox, ttk
 
 import customtkinter as ctk
 
+from estilo_tienda import (
+    ACCION_DESTRUCTIVA, ACCION_DESTRUCTIVA_HOVER, ACENTO, ACENTO_FONDO, BORDE, CONTROL, CONTROL_HOVER,
+    ENTRADA, ERROR, ERROR_FONDO, ERROR_HOVER, FONDO, FUENTE, LATERAL, NOCHE_FONDO, NOCHE_TEXTO, OPCIONES_SEGMENTOS, OPCIONES_SELECTOR,
+    PRINCIPAL, PRINCIPAL_HOVER, SELECCION, SOBRE_PRINCIPAL, SUAVE, SUPERFICIE, TEXTO, BotonTienda, colorear_filas, configurar_tablas, icono,
+)
 from exportacion_excel import exportar_ventas_excel
 from gestor_ventas import (
     METODOS_PAGO, PAGO_SIN_REGISTRAR, ErrorCampo, ErrorDatos, GestorVentas, avisos_venta, cantidad_entera,
@@ -13,38 +18,30 @@ from gestor_ventas import (
     validar_motivo,
 )
 from importacion_excel import leer_ventas_excel
+from inventario import estado_tarifa
 from panel_cobro import PanelCobro
 from restauracion import leer_respaldo
 from vista_cierre import VistaCierre
 from vista_inventario import VistaInventario
 from vista_resumen import VistaResumen
 
-FONDO = "#eef3f8"
-BLANCO = "#ffffff"
-BORDE = "#dce5ed"
-TEXTO = "#132339"
-SUAVE = "#4b6073"
-AZUL_OSCURO = "#13263b"
-VERDE = "#08776e"
-VERDE_HOVER = "#065e57"
-VERDE_CLARO = "#e0f5ee"
-ESCALA = "#edf3f8"
-ERROR = "#a12c2b"
 PERIODOS = {"Hoy": 1, "Últimos 7 días": 7, "Últimos 30 días": 30, "Todo": None}
 POR_PAGINA = 50
 ESTADOS_HISTORIAL = ("Todas", "Vigentes", "Anuladas", "Papelera")
+PREFERENCIA_TEMA = "interfaz:tema:"
+TEMAS = {"Claro": "light", "Oscuro": "dark"}
 
 
 class TiendaApp(ctk.CTk):
     def __init__(self, tienda=None):
         self.tienda = tienda if tienda is not None else GestorVentas()
-        ctk.set_appearance_mode("light")
+        ctk.set_appearance_mode(TEMAS[self._leer_tema()])
         super().__init__(fg_color=FONDO)
-        self.title("Sistema Tienda v1.8.0")
-        icono = Path(__file__).resolve().parent / "recursos" / "SistemaTienda.ico"
-        if sys.platform == "win32" and icono.is_file():
-            self.iconbitmap(str(icono))
-        self.geometry("1130x730")
+        self.title("Sistema Tienda v1.9.0")
+        archivo_icono = Path(__file__).resolve().parent / "recursos" / "SistemaTienda.ico"
+        if sys.platform == "win32" and archivo_icono.is_file():
+            self.iconbitmap(default=str(archivo_icono))
+        self.geometry("1180x750")
         self.minsize(875, 610)
         self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(0, weight=1)
@@ -59,23 +56,28 @@ class TiendaApp(ctk.CTk):
         self._guardando = False
         self.vistas = {}
         self.navegacion = {}
+        self._iconos_nav = {}
+        self._atajos_nav = {}
 
         self._crear_sidebar()
         cuerpo = ctk.CTkFrame(self, fg_color="transparent")
-        cuerpo.grid(row=0, column=1, sticky="nsew", padx=28, pady=(18, 12))
+        cuerpo.grid(row=0, column=1, sticky="nsew", padx=23, pady=(17, 10))
         cuerpo.grid_columnconfigure(0, weight=1)
         cuerpo.grid_rowconfigure(1, weight=1)
 
         encabezado = ctk.CTkFrame(cuerpo, fg_color="transparent")
-        encabezado.grid(row=0, column=0, sticky="ew", pady=(0, 17))
+        encabezado.grid(row=0, column=0, sticky="ew", pady=(0, 14))
         encabezado.grid_columnconfigure(0, weight=1)
-        self.titulo = self._texto(encabezado, "", 28, negrita=True)
+        self.titulo = self._texto(encabezado, "", 31, negrita=True)
         self.titulo.grid(row=0, column=0, sticky="w")
-        self.descripcion = self._texto(encabezado, "", 13, SUAVE)
+        self.descripcion = self._texto(encabezado, "", 13, SUAVE, wraplength=457, justify="left")
         self.descripcion.grid(row=1, column=0, sticky="w", pady=(2, 0))
-        self._texto(encabezado, date.today().strftime("%d/%m/%Y"), 13, SUAVE, negrita=True).grid(
-            row=0, column=1, rowspan=2, sticky="e", padx=(14, 0)
-        )
+        self.fecha_cabecera = self._texto(encabezado, "", 12, SUAVE, anchor="e")
+        self.fecha_cabecera.grid(row=0, column=1, sticky="se", padx=(9, 0))
+        self.tarifa_cabecera = self._texto(encabezado, "", 12, ACENTO, negrita=True, width=121, height=24,
+                                         fg_color=ACENTO_FONDO, corner_radius=12)
+        self.tarifa_cabecera.grid(row=1, column=1, sticky="e", padx=(9, 0))
+        self._actualizar_cabecera()
 
         contenedor = ctk.CTkFrame(cuerpo, fg_color="transparent")
         contenedor.grid(row=1, column=0, sticky="nsew")
@@ -86,7 +88,7 @@ class TiendaApp(ctk.CTk):
             vista.grid(row=0, column=0, sticky="nsew")
             self.vistas[nombre] = vista
 
-        self._configurar_tabla()
+        configurar_tablas(self)
         self.cierre_caja = VistaCierre(contenedor, self)
         self.cierre_caja.grid(row=0, column=0, sticky="nsew")
         self.vistas["Cierre de caja"] = self.cierre_caja
@@ -99,16 +101,53 @@ class TiendaApp(ctk.CTk):
         self._crear_caja(self.vistas["Caja"])
         self._crear_historial(self.vistas["Historial"])
 
-        self.estado = self._texto(cuerpo, "", 13, SUAVE, wraplength=620, justify="left")
-        self.estado.grid(row=2, column=0, sticky="w", pady=(7, 0))
+        barra = ctk.CTkFrame(cuerpo, fg_color="transparent")
+        barra.grid(row=2, column=0, sticky="ew", pady=(7, 0))
+        barra.grid_columnconfigure(0, weight=1)
+        self.estado = self._texto(barra, "", 12, SUAVE, height=20, wraplength=495, justify="left")
+        self.estado.grid(row=0, column=0, sticky="w")
+        self._texto(barra, "Datos locales", 11, SUAVE, negrita=True, height=20).grid(row=0, column=1, sticky="e", padx=(8, 0))
         for tecla, vista in (("F2", "Caja"), ("F3", "Historial"), ("F4", "Resumen"), ("F5", "Inventario"), ("F6", "Cierre de caja")):
             self.bind(f"<{tecla}>", lambda evento, nombre=vista: self.abrir(nombre))
         self.inventario.leer_preferencias(buscar_descargas=tienda is None)
         self.abrir("Caja")
-        self._estado("Las ventas se guardan en este equipo.")
         self._sondeo_inventario = self.after(2000, self._sondear_inventario)
 
+    def _leer_tema(self):
+        try:
+            valores = self.tienda.leer_configuracion(PREFERENCIA_TEMA)
+        except ErrorDatos:
+            return "Oscuro"
+        return "Claro" if valores == {"Claro"} else "Oscuro"
+
+    def _aplicar_tema(self, tema):
+        ctk.set_appearance_mode(TEMAS[tema])
+        self.selector_tema.set(tema)
+        configurar_tablas(self)
+        self.resumen.actualizar_apariencia()
+
+    def _cambiar_tema(self, tema):
+        try:
+            self.tienda.guardar_configuracion(PREFERENCIA_TEMA, tema, reemplazar=True)
+        except ErrorDatos as error:
+            self.selector_tema.set("Claro" if ctk.get_appearance_mode() == "Light" else "Oscuro")
+            self._estado(str(error), ERROR)
+            return
+        self._aplicar_tema(tema)
+
+    def _actualizar_cabecera(self):
+        ahora = datetime.now()
+        fecha = f"{ahora:%d/%m/%Y}  ·  {ahora:%H:%M}"
+        tarifa = estado_tarifa(ahora)
+        if self.fecha_cabecera.cget("text") != fecha:
+            self.fecha_cabecera.configure(text=fecha)
+        if self.tarifa_cabecera.cget("text") != tarifa:
+            noche = tarifa == "Tarifa nocturna"
+            self.tarifa_cabecera.configure(text=tarifa, fg_color=NOCHE_FONDO if noche else ACENTO_FONDO,
+                                          text_color=NOCHE_TEXTO if noche else ACENTO)
+
     def _sondear_inventario(self):
+        self._actualizar_cabecera()
         self.inventario.sondear()
         if self.pantalla == "Resumen":
             self.resumen.sondear()
@@ -120,20 +159,20 @@ class TiendaApp(ctk.CTk):
 
     @staticmethod
     def _texto(padre, texto, tamaño=14, color=TEXTO, negrita=False, **opciones):
-        fuente = ("Segoe UI", tamaño, "bold" if negrita else "normal")
+        fuente = (FUENTE, tamaño, "bold" if negrita else "normal")
         return ctk.CTkLabel(padre, text=texto, text_color=color, font=fuente, **opciones)
 
     @staticmethod
     def _tarjeta(padre, **opciones):
-        return ctk.CTkFrame(padre, fg_color=BLANCO, border_color=BORDE, border_width=1, corner_radius=14, **opciones)
+        return ctk.CTkFrame(padre, fg_color=SUPERFICIE, border_color=BORDE, border_width=1, corner_radius=15, **opciones)
 
     @staticmethod
     def _boton(padre, texto, comando, principal=False, **opciones):
-        colores = (VERDE, VERDE_HOVER, BLANCO) if principal else (ESCALA, "#dae7f1", TEXTO)
-        boton = ctk.CTkButton(
+        colores = (PRINCIPAL, PRINCIPAL_HOVER, SOBRE_PRINCIPAL) if principal else (CONTROL, CONTROL_HOVER, TEXTO)
+        boton = BotonTienda(
             padre, text=texto, command=comando, height=38, corner_radius=8,
             fg_color=colores[0], hover_color=colores[1], text_color=colores[2],
-            font=("Segoe UI", 13, "bold"), **opciones,
+            font=(FUENTE, 13, "bold"), **opciones,
         )
         def activar(evento):
             if boton.cget("state") != "disabled":
@@ -143,51 +182,68 @@ class TiendaApp(ctk.CTk):
         Frame.configure(boton, takefocus=True)
         Misc.bind(boton, "<KeyPress-space>", activar, add="+")
         Misc.bind(boton, "<Return>", activar, add="+")
-        Misc.bind(boton, "<FocusIn>", lambda evento: boton.configure(border_width=2, border_color=VERDE), add="+")
+        Misc.bind(boton, "<FocusIn>", lambda evento: boton.configure(border_width=2, border_color=ACENTO), add="+")
         Misc.bind(boton, "<FocusOut>", lambda evento: boton.configure(border_width=0), add="+")
         return boton
 
     def _crear_sidebar(self):
-        lateral = ctk.CTkFrame(self, width=180, fg_color=AZUL_OSCURO, corner_radius=0)
+        lateral = ctk.CTkFrame(self, width=197, fg_color=LATERAL, corner_radius=0)
         lateral.grid(row=0, column=0, sticky="ns")
         lateral.grid_propagate(False)
         lateral.grid_columnconfigure(0, weight=1)
         lateral.grid_rowconfigure(7, weight=1)
 
         marca = ctk.CTkFrame(lateral, fg_color="transparent")
-        marca.grid(row=0, column=0, sticky="ew", padx=16, pady=(22, 30))
-        símbolo = self._texto(marca, "ST", 14, AZUL_OSCURO, negrita=True, width=36, height=36,
-                             fg_color="#a5e8d6", corner_radius=8)
-        símbolo.grid(row=0, column=0)
-        self._texto(marca, "Sistema Tienda", 14, BLANCO, negrita=True).grid(row=0, column=1, padx=(8, 0))
-
-        self._texto(lateral, "PUNTO DE VENTA", 11, "#b0c5d7", negrita=True).grid(
-            row=1, column=0, sticky="w", padx=17, pady=(0, 7)
-        )
+        marca.grid(row=0, column=0, sticky="ew", padx=15, pady=(19, 14))
+        ctk.CTkLabel(marca, text="", width=36, height=36, image=icono("Tienda", tamaño=21), fg_color=ACENTO_FONDO,
+                     corner_radius=10).grid(row=0, column=0, rowspan=2)
+        self._texto(marca, "Sistema Tienda", 15, negrita=True).grid(row=0, column=1, sticky="sw", padx=(9, 0))
+        self._texto(marca, "v1.9.0", 11, SUAVE, height=13).grid(row=1, column=1, sticky="nw", padx=(9, 0))
+        ctk.CTkFrame(lateral, height=1, fg_color=BORDE).grid(row=1, column=0, sticky="ew", padx=15, pady=(0, 9))
         for fila, (nombre, tecla) in enumerate((
             ("Caja", "F2"), ("Inventario", "F5"), ("Historial", "F3"), ("Resumen", "F4"), ("Cierre de caja", "F6"),
         ), 2):
-            boton = self._boton(lateral, f"{nombre}   ·   {tecla}", lambda vista=nombre: self.abrir(vista),
-                                anchor="w")
-            boton.configure(fg_color="transparent", hover_color="#25445f", text_color="#dbe8f6")
-            boton.grid(row=fila, column=0, sticky="ew", padx=11, pady=3)
+            normal, activo = icono(nombre, SUAVE), icono(nombre)
+            boton = self._boton(lateral, nombre, lambda vista=nombre: self.abrir(vista), anchor="w", image=normal)
+            boton.configure(fg_color="transparent", hover_color=CONTROL_HOVER, text_color=SUAVE)
+            boton.grid(row=fila, column=0, sticky="ew", padx=10, pady=2)
+            atajo = self._texto(boton, tecla, 11, SUAVE, width=27, height=19, fg_color=CONTROL, corner_radius=5)
+            atajo.place(relx=1, rely=.5, x=-8, anchor="e")
+            atajo.bind("<Button-1>", lambda _, vista=nombre: self.abrir(vista), add="+")
             self.navegacion[nombre] = boton
+            self._iconos_nav[nombre] = (normal, activo)
+            self._atajos_nav[nombre] = atajo
 
+        pie = ctk.CTkFrame(lateral, fg_color="transparent")
+        pie.grid(row=8, column=0, sticky="ew", padx=10, pady=(0, 13))
+        pie.grid_columnconfigure(0, weight=1)
+        ctk.CTkFrame(pie, height=1, fg_color=BORDE).grid(row=0, column=0, sticky="ew", padx=5, pady=(0, 8))
         acciones = (
-            ("Importar Excel", self.importar_excel), ("Crear respaldo", self.crear_respaldo),
+            ("Importar ventas", self.importar_excel), ("Crear respaldo", self.crear_respaldo),
             ("Restaurar respaldo", self.restaurar_respaldo),
         )
-        for fila, (texto, comando) in enumerate(acciones, 8):
-            boton = self._boton(lateral, texto, comando, width=150)
-            boton.configure(fg_color="#28445d", hover_color="#345771", text_color=BLANCO)
-            boton.grid(row=fila, column=0, padx=12, pady=(0, 20 if fila == 7 + len(acciones) else 8), sticky="ew")
+        for fila, (texto, comando) in enumerate(acciones, 1):
+            boton = self._boton(pie, texto, comando, width=156, anchor="w")
+            boton.configure(height=31, text_color=SUAVE)
+            boton.grid(row=fila, column=0, pady=(0, 5), sticky="ew")
+        self._texto(pie, "Apariencia", 11, SUAVE, height=20, negrita=True).grid(row=4, column=0, sticky="w", padx=4, pady=(7, 0))
+        self.selector_tema = ctk.CTkSegmentedButton(pie, values=list(TEMAS), command=self._cambiar_tema, **OPCIONES_SEGMENTOS)
+        self.selector_tema.set("Claro" if ctk.get_appearance_mode() == "Light" else "Oscuro")
+        self.selector_tema.grid(row=5, column=0, sticky="ew")
 
     def _entrada(self, padre, variable, ejemplo):
-        return ctk.CTkEntry(
+        entrada = ctk.CTkEntry(
             padre, textvariable=variable, placeholder_text=ejemplo,
-            height=39, fg_color=BLANCO, border_color=BORDE,
-            text_color=TEXTO, font=("Segoe UI", 14), corner_radius=8,
+            height=39, fg_color=ENTRADA, border_color=BORDE, border_width=1,
+            text_color=TEXTO, placeholder_text_color=SUAVE, font=(FUENTE, 14), corner_radius=8,
         )
+        def mostrar_foco(entrada_color, salida_color):
+            if entrada.cget("border_color") == entrada_color:
+                entrada.configure(border_color=salida_color)
+
+        entrada.bind("<FocusIn>", lambda _: mostrar_foco(BORDE, ACENTO), add="+")
+        entrada.bind("<FocusOut>", lambda _: mostrar_foco(ACENTO, BORDE), add="+")
+        return entrada
 
     def _crear_caja(self, vista):
         vista.grid_columnconfigure(0, weight=3, uniform="caja")
@@ -212,6 +268,7 @@ class TiendaApp(ctk.CTk):
         error_producto = self._texto(formulario, "", 12, ERROR, wraplength=280, justify="left", height=18)
         error_producto.grid(row=3, column=0, columnspan=2, sticky="w", padx=18)
         self.sugerencia = self._boton(formulario, "", self._usar_sugerencia, anchor="w")
+        self.sugerencia.configure(height=28)
         self.sugerencia.grid(row=4, column=0, columnspan=2, sticky="ew", padx=18, pady=(0, 6))
         self.sugerencia.grid_remove()
         self._opcion_sugerida = None
@@ -233,11 +290,11 @@ class TiendaApp(ctk.CTk):
             entrada.bind("<FocusOut>", lambda evento, clave=campo: self._validar_al_salir(clave))
             variable.trace_add("write", lambda *_, clave=campo: self._campo_editado(clave))
 
-        total = ctk.CTkFrame(formulario, fg_color=VERDE_CLARO, corner_radius=9)
+        total = ctk.CTkFrame(formulario, fg_color=ACENTO_FONDO, corner_radius=9)
         total.grid(row=8, column=0, columnspan=2, sticky="ew", padx=18, pady=(1, 5))
         total.grid_columnconfigure(0, weight=1)
         self._texto(total, "Total de la venta", 13, negrita=True).grid(row=0, column=0, sticky="w", padx=12, pady=10)
-        self.total_caja = self._texto(total, "—", 20, VERDE_HOVER, negrita=True)
+        self.total_caja = self._texto(total, "—", 24, ACENTO, negrita=True)
         self.total_caja.grid(row=0, column=1, sticky="e", padx=12, pady=10)
 
         self.cobro = PanelCobro(formulario, self)
@@ -252,35 +309,31 @@ class TiendaApp(ctk.CTk):
         self.entry_precio.bind("<Return>", lambda evento: self._avanzar_campo("precio", "cantidad"))
         self.entry_cantidad.bind("<Return>", lambda evento: self.registrar())
 
-        jornada = self._tarjeta(vista)
+        jornada = ctk.CTkFrame(vista, fg_color="transparent")
         jornada.grid(row=0, column=1, sticky="nsew")
         jornada.grid_columnconfigure(0, weight=1)
-        self._texto(jornada, "Ventas de hoy", 18, negrita=True).grid(row=0, column=0, sticky="w", padx=17, pady=(17, 2))
-        self.total_hoy = self._texto(jornada, formatear_dinero(0), 23, VERDE_HOVER, negrita=True)
-        self.total_hoy.grid(row=1, column=0, sticky="w", padx=17)
-        self.conteo_hoy = self._texto(jornada, "", 12, SUAVE)
-        self.conteo_hoy.grid(row=2, column=0, sticky="w", padx=17)
-        ctk.CTkFrame(jornada, height=1, fg_color=BORDE).grid(row=3, column=0, sticky="ew", padx=17, pady=13)
-        self._texto(jornada, "Ventas recientes de hoy", 13, negrita=True).grid(row=4, column=0, sticky="w", padx=17)
-        self.recientes = ctk.CTkFrame(jornada, fg_color="transparent")
-        self.recientes.grid(row=5, column=0, sticky="nsew", padx=17, pady=(3, 9))
-        self.recientes.grid_columnconfigure(0, weight=1)
-        self._boton(jornada, "Ver historial", lambda: self.abrir("Historial")).grid(
-            row=6, column=0, sticky="ew", padx=17, pady=(2, 5)
-        )
-        self._boton(jornada, "Venta de inventario", self.inventario.mostrar_carrito).grid(
-            row=7, column=0, sticky="ew", padx=17, pady=(2, 14)
-        )
+        jornada.grid_rowconfigure(1, weight=1)
+        cifras = self._tarjeta(jornada)
+        cifras.configure(fg_color=ACENTO_FONDO)
+        cifras.grid(row=0, column=0, sticky="ew", pady=(0, 9))
+        self._texto(cifras, "Ventas de hoy", 13, ACENTO, negrita=True).pack(anchor="w", padx=15, pady=(11, 0))
+        self.total_hoy = self._texto(cifras, formatear_dinero(0), 27, TEXTO, negrita=True)
+        self.total_hoy.pack(anchor="w", padx=15)
+        self.conteo_hoy = self._texto(cifras, "", 12, SUAVE)
+        self.conteo_hoy.pack(anchor="w", padx=15, pady=(0, 10))
 
-    def _configurar_tabla(self):
-        estilo = ttk.Style(self)
-        estilo.theme_use("clam")
-        estilo.configure("Tienda.Treeview", rowheight=34, background=BLANCO,
-                         fieldbackground=BLANCO, foreground=TEXTO, borderwidth=0, font=("Segoe UI", 10))
-        estilo.configure("Tienda.Treeview.Heading", relief="flat", borderwidth=0, padding=(8, 8),
-                         background="#eaf0f6", foreground=TEXTO, font=("Segoe UI", 10, "bold"))
-        estilo.map("Tienda.Treeview", background=[("selected", "#cfeee6")], foreground=[("selected", TEXTO)])
-        estilo.map("Tienda.Treeview.Heading", background=[("active", "#eaf0f6")])
+        actividad = self._tarjeta(jornada)
+        actividad.grid(row=1, column=0, sticky="nsew", pady=(0, 9))
+        actividad.grid_columnconfigure(0, weight=1)
+        actividad.grid_rowconfigure(1, weight=1)
+        self._texto(actividad, "Actividad reciente", 15, negrita=True).grid(row=0, column=0, sticky="w", padx=14, pady=(12, 4))
+        self.recientes = ctk.CTkFrame(actividad, fg_color="transparent")
+        self.recientes.grid(row=1, column=0, sticky="nsew", padx=14)
+        self.recientes.grid_columnconfigure(0, weight=1)
+        self._boton(actividad, "Ver historial", lambda: self.abrir("Historial")).grid(row=2, column=0, sticky="ew", padx=12, pady=(6, 12))
+        self._boton(jornada, "Venta de inventario", self.inventario.mostrar_carrito).grid(
+            row=2, column=0, sticky="ew",
+        )
 
     def _crear_historial(self, vista):
         vista.grid_columnconfigure(0, weight=1)
@@ -336,8 +389,7 @@ class TiendaApp(ctk.CTk):
             alineacion = "e" if nombre in ("precio", "cantidad", "total") else "w"
             self.tabla.heading(nombre, text=titulo, anchor=alineacion)
             self.tabla.column(nombre, width=ancho, minwidth=ancho // 2, anchor=alineacion, stretch=nombre == "producto")
-        self.tabla.tag_configure("alterno", background="#f3f7fb")
-        self.tabla.tag_configure("anulada", foreground=ERROR, background="#fff0ef")
+        colorear_filas(self.tabla)
         self.tabla.bind("<<TreeviewSelect>>", lambda evento: self._actualizar_detalle())
         self.tabla.bind("<Double-1>", lambda evento: self._abrir_detalle() if self.tabla.identify_row(evento.y) else None)
         self.tabla.bind("<Return>", lambda evento: self._abrir_detalle())
@@ -359,9 +411,7 @@ class TiendaApp(ctk.CTk):
     def _periodos(padre, inicial, al_seleccionar, valores=PERIODOS, ancho=132):
         opciones = ctk.CTkOptionMenu(
             padre, values=list(valores), command=lambda _: al_seleccionar(), height=38, width=ancho,
-            fg_color="#e5edf5", button_color="#d6e4ee", button_hover_color="#c5d8e7",
-            text_color=TEXTO, dropdown_fg_color=BLANCO, dropdown_text_color=TEXTO,
-            font=("Segoe UI", 13),
+            font=(FUENTE, 13), **OPCIONES_SELECTOR,
         )
         opciones.set(inicial)
         return opciones
@@ -371,7 +421,7 @@ class TiendaApp(ctk.CTk):
 
     def abrir(self, nombre):
         textos = {
-            "Caja": ("Nueva venta", "Registra un producto y verifica el total antes de guardar."),
+            "Caja": ("Nueva venta", "Usa Enter para avanzar entre campos y cobrar desde Cantidad."),
             "Inventario": ("Inventario y precios", "Consulta existencias y agrega productos a una venta."),
             "Historial": ("Historial de ventas", "Selecciona una venta para consultar, corregir o eliminar el registro."),
             "Resumen": ("Resumen de ventas", "Consulta los productos más vendidos y cuándo reponer existencias."),
@@ -384,7 +434,10 @@ class TiendaApp(ctk.CTk):
         self.titulo.configure(text=textos[nombre][0])
         self.descripcion.configure(text=textos[nombre][1])
         for vista, boton in self.navegacion.items():
-            boton.configure(fg_color="#29465f" if vista == nombre else "transparent")
+            actual = vista == nombre
+            boton.configure(fg_color=SELECCION if actual else "transparent", text_color=TEXTO if actual else SUAVE,
+                            image=self._iconos_nav[vista][actual])
+            self._atajos_nav[vista].configure(bg_color=SELECCION if actual else LATERAL, text_color=ACENTO if actual else SUAVE)
 
         if nombre == "Caja":
             self._cargar_precios()
@@ -525,7 +578,7 @@ class TiendaApp(ctk.CTk):
         mensaje = f"Venta #{venta.id} · {producto} · {formatear_dinero(venta.total_centavos)} · {metodo}"
         if cambio:
             mensaje += f" · Cambio {formatear_dinero(cambio)}"
-        self._estado(mensaje, VERDE_HOVER)
+        self._estado(mensaje, ACENTO)
         self._cargar_hoy()
         self._cargar_precios()
         self.entry_producto.focus_set()
@@ -550,9 +603,16 @@ class TiendaApp(ctk.CTk):
         if not ventas:
             self._texto(self.recientes, "Todavía no hay ventas hoy.", 12, SUAVE).grid(row=0, column=0, sticky="w")
         for fila, venta in enumerate(ventas[:3]):
-            self._texto(self.recientes, self._nombre_corto(venta.producto, 22), 12).grid(row=fila * 2, column=0, sticky="w")
-            self._texto(self.recientes, formatear_dinero(venta.total_centavos), 12, SUAVE).grid(
-                row=fila * 2 + 1, column=0, sticky="w", pady=(0, 3)
+            renglón = ctk.CTkFrame(self.recientes, fg_color=ENTRADA, corner_radius=8)
+            renglón.grid(row=fila, column=0, sticky="ew", pady=(0, 5))
+            renglón.grid_columnconfigure(0, weight=1)
+            self._texto(renglón, self._nombre_corto(venta.producto, 22), 13, negrita=True).grid(
+                row=0, column=0, columnspan=2, sticky="w", padx=8, pady=(3, 0),
+            )
+            hora = datetime.fromisoformat(venta.fecha).strftime("%H:%M")
+            self._texto(renglón, f"{hora} · {venta.cantidad} u.", 11, SUAVE).grid(row=1, column=0, sticky="w", padx=(8, 4), pady=(0, 3))
+            self._texto(renglón, formatear_dinero(venta.total_centavos), 12, ACENTO, negrita=True).grid(
+                row=1, column=1, sticky="e", padx=(4, 8), pady=(0, 3),
             )
 
     def _ventas_periodo(self, selector, *, solo_vigentes=False, en_papelera=False):
@@ -633,9 +693,9 @@ class TiendaApp(ctk.CTk):
         self.boton_corregir.configure(state="normal" if venta and venta.estado == "Vigente" else "disabled")
         self.boton_papelera.configure(
             state=estado, text="Restaurar venta" if papelera else "Eliminar venta",
-            fg_color=VERDE_CLARO if papelera else "#fff0ef",
-            hover_color="#cfeee6" if papelera else "#fbdedb",
-            text_color=VERDE_HOVER if papelera else ERROR,
+            fg_color=ACENTO_FONDO if papelera else ERROR_FONDO,
+            hover_color=SELECCION if papelera else ERROR_HOVER,
+            text_color=ACENTO if papelera else ERROR,
         )
 
     def _venta_seleccionada(self):
@@ -681,7 +741,7 @@ class TiendaApp(ctk.CTk):
             detalle.destroy()
         self._recargar_historial(mantener_pagina=True)
         mensaje = "restaurada en el historial" if restaurar else "enviada a la papelera"
-        self._estado(f"Venta #{venta.id} {mensaje}.", VERDE_HOVER)
+        self._estado(f"Venta #{venta.id} {mensaje}.", ACENTO)
 
     def _abrir_correccion(self):
         venta = self._venta_seleccionada()
@@ -720,7 +780,7 @@ class TiendaApp(ctk.CTk):
             entrada.grid(row=fila + 1, column=columna, columnspan=ancho, sticky="ew", padx=14, pady=(1, 7))
             campos[clave] = (variable, entrada, validar)
 
-        total_actualizado = self._texto(tarjeta, "", 16, VERDE_HOVER, negrita=True)
+        total_actualizado = self._texto(tarjeta, "", 16, ACENTO, negrita=True)
         total_actualizado.grid(row=8, column=0, columnspan=2, sticky="w", padx=14, pady=(0, 2))
         aviso = self._texto(tarjeta, "", 12, ERROR, wraplength=370, justify="left", height=18)
         aviso.grid(row=9, column=0, columnspan=2, sticky="w", padx=14, pady=(0, 4))
@@ -764,7 +824,7 @@ class TiendaApp(ctk.CTk):
                 return
             ventana.destroy()
             self._recargar_historial(mantener_pagina=True)
-            self._estado(f"Venta #{venta.id} corregida · nuevo total {formatear_dinero(total)}.", VERDE_HOVER)
+            self._estado(f"Venta #{venta.id} corregida · nuevo total {formatear_dinero(total)}.", ACENTO)
 
         for campo in ("precio", "cantidad"):
             campos[campo][0].trace_add("write", actualizar_total)
@@ -793,7 +853,7 @@ class TiendaApp(ctk.CTk):
         tarjeta.grid(row=0, column=0, padx=18, pady=18, sticky="nsew")
         tarjeta.grid_columnconfigure(0, weight=1)
         self._texto(tarjeta, f"Venta #{venta.id}", 22, negrita=True).grid(row=0, column=0, sticky="w", padx=15, pady=(13, 0))
-        color_estado = ERROR if venta.anulada_en or venta.eliminada_en else VERDE_HOVER
+        color_estado = ERROR if venta.anulada_en or venta.eliminada_en else ACENTO
         subtitulo = f"{venta.estado} · {formatear_fecha(venta.fecha)}"
         if venta.lote_id is not None:
             subtitulo += f" · Operación #{venta.lote_id}"
@@ -833,7 +893,7 @@ class TiendaApp(ctk.CTk):
                 return
             self.clipboard_clear()
             self.clipboard_append(comprobante)
-            aviso.configure(text="Comprobante copiado.", text_color=VERDE_HOVER)
+            aviso.configure(text="Comprobante copiado.", text_color=ACENTO)
 
         self._boton(acciones, "Copiar comprobante", copiar, principal=True, width=155).pack(side="left")
         if not venta.anulada_en and not venta.eliminada_en:
@@ -868,7 +928,7 @@ class TiendaApp(ctk.CTk):
             self._texto(panel, "Medio de pago sin registrar", 13, SUAVE).pack(anchor="w", padx=14)
         if correcciones:
             self._texto(panel, "Correcciones de pago", 12, negrita=True).pack(anchor="w", padx=14, pady=(4, 0))
-            cambios = ctk.CTkTextbox(panel, width=360, height=74, wrap="word", font=("Segoe UI", 12))
+            cambios = ctk.CTkTextbox(panel, width=360, height=74, wrap="word", font=(FUENTE, 12), fg_color=ENTRADA, text_color=TEXTO)
             cambios.pack(fill="x", padx=14)
 
             def describir(datos):
@@ -913,7 +973,7 @@ class TiendaApp(ctk.CTk):
                 ventana.destroy()
                 detalle.destroy()
                 self._recargar_historial(mantener_pagina=True)
-                self._estado(f"Pago de la operación #{numero} actualizado.", VERDE_HOVER)
+                self._estado(f"Pago de la operación #{numero} actualizado.", ACENTO)
 
             self._boton(acciones, "Guardar corrección", guardar, principal=True, width=140).pack(side="left", padx=(0, 5))
         elif pago:
@@ -936,7 +996,7 @@ class TiendaApp(ctk.CTk):
             return
 
         self._texto(tarjeta, "Correcciones registradas", 13, negrita=True).grid(row=9, column=0, sticky="w", padx=15)
-        registro = ctk.CTkTextbox(tarjeta, height=135, wrap="word", fg_color=ESCALA, text_color=TEXTO, font=("Segoe UI", 12))
+        registro = ctk.CTkTextbox(tarjeta, height=135, wrap="word", fg_color=CONTROL, text_color=TEXTO, font=(FUENTE, 12))
         registro.grid(row=10, column=0, sticky="ew", padx=15, pady=(1, 12))
         bloques = []
         for correccion in correcciones:
@@ -952,7 +1012,7 @@ class TiendaApp(ctk.CTk):
         registro.configure(state="disabled")
 
     def _controles_anulacion(self, detalle, venta, tarjeta, acciones):
-        formulario = ctk.CTkFrame(tarjeta, fg_color="#fff0ef", corner_radius=9)
+        formulario = ctk.CTkFrame(tarjeta, fg_color=ERROR_FONDO, corner_radius=9)
         formulario.grid(row=8, column=0, sticky="ew", padx=15, pady=(0, 13))
         formulario.grid_columnconfigure(0, weight=1)
         self._texto(formulario, "Motivo de la anulación", 13, negrita=True).grid(
@@ -975,7 +1035,7 @@ class TiendaApp(ctk.CTk):
                 return
             detalle.destroy()
             self._recargar_historial()
-            self._estado(f"Venta #{venta.id} anulada · motivo guardado en el historial.", VERDE_HOVER)
+            self._estado(f"Venta #{venta.id} anulada · motivo guardado en el historial.", ACENTO)
 
         def mostrar():
             boton_anular.configure(state="disabled")
@@ -996,7 +1056,7 @@ class TiendaApp(ctk.CTk):
         botones = ctk.CTkFrame(formulario, fg_color="transparent")
         botones.grid(row=3, column=0, sticky="w", padx=10, pady=(3, 8))
         confirmado = self._boton(botones, "Confirmar anulación", confirmar, width=148)
-        confirmado.configure(fg_color=ERROR, hover_color="#821f1e", text_color=BLANCO)
+        confirmado.configure(fg_color=ACCION_DESTRUCTIVA, hover_color=ACCION_DESTRUCTIVA_HOVER, text_color="#FFFFFF")
         confirmado.pack(side="left")
         self._boton(botones, "Volver", volver, width=70).pack(side="left", padx=6)
         boton_anular = self._boton(acciones, "Anular venta", mostrar, width=105)
@@ -1032,7 +1092,7 @@ class TiendaApp(ctk.CTk):
                 "Exportar Excel", "No se pudo guardar el archivo. Revisa si está abierto o elige otra ubicación.", parent=self,
             )
         else:
-            self._estado(f"Excel guardado · {len(ventas)} {'venta exportada' if len(ventas) == 1 else 'ventas exportadas'}.", VERDE_HOVER)
+            self._estado(f"Excel guardado · {len(ventas)} {'venta exportada' if len(ventas) == 1 else 'ventas exportadas'}.", ACENTO)
 
     def crear_respaldo(self):
         marca = datetime.now().strftime("%Y-%m-%d-%H%M%S")
@@ -1047,7 +1107,7 @@ class TiendaApp(ctk.CTk):
         except ErrorDatos as error:
             self._estado(str(error), ERROR)
             return
-        self._estado("Respaldo SQLite guardado.", VERDE_HOVER)
+        self._estado("Respaldo SQLite guardado.", ACENTO)
 
     def restaurar_respaldo(self):
         archivo = filedialog.askopenfilename(
@@ -1072,12 +1132,13 @@ class TiendaApp(ctk.CTk):
             return
         self.inventario.carrito.clear()
         self.inventario.leer_preferencias()
+        self._aplicar_tema(self._leer_tema())
         self.estado_historial.set("Todas")
         self.pago_historial.set("Todos")
         self.periodo_historial.set("Todo")
         self.buscar.set("")
         self.abrir("Historial")
-        self._estado(f"Respaldo restaurado · {copia.cantidad} registros de venta", VERDE_HOVER)
+        self._estado(f"Respaldo restaurado · {copia.cantidad} registros de venta", ACENTO)
         messagebox.showinfo(
             "Respaldo restaurado", f"La copia anterior de tus datos se guardó aquí.\n\n{respaldo_anterior}", parent=self,
         )
@@ -1108,7 +1169,7 @@ class TiendaApp(ctk.CTk):
             return
 
         self.abrir(self.pantalla)
-        self._estado(f"Ventas importadas · {len(ventas)} · {total}", VERDE_HOVER)
+        self._estado(f"Ventas importadas · {len(ventas)} · {total}", ACENTO)
 
 
 if __name__ == "__main__":

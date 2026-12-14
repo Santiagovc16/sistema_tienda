@@ -2,6 +2,8 @@ from tkinter import StringVar
 
 import customtkinter as ctk
 
+from estilo_tienda import ACENTO, ERROR, FUENTE, OPCIONES_SELECTOR, SUAVE
+
 from gestor_ventas import ErrorCampo, METODOS_PAGO, formatear_dinero, validar_pago
 
 
@@ -16,12 +18,12 @@ class PanelCobro(ctk.CTkFrame):
         app._texto(self, "Recibido en efectivo", 12, negrita=True).grid(row=0, column=1, sticky="w", padx=(7, 0))
         ctk.CTkOptionMenu(
             self, variable=self.metodo, values=list(METODOS_PAGO), height=31, width=112,
-            fg_color="#29465f", button_color="#25445f", button_hover_color="#173047", font=("Segoe UI", 13),
+            font=(FUENTE, 13), **OPCIONES_SELECTOR,
         ).grid(row=1, column=0, sticky="ew")
         self.entrada = app._entrada(self, self.recibido, "")
         self.entrada.configure(height=31, width=112)
         self.entrada.grid(row=1, column=1, sticky="ew", padx=(7, 0))
-        self.aviso = app._texto(self, "", 12, "#4b6073", height=19, wraplength=280, justify="left")
+        self.aviso = app._texto(self, "", 12, SUAVE, height=19, wraplength=280, justify="left")
         self.aviso.grid(row=2, column=0, columnspan=2, sticky="w")
         self.metodo.trace_add("write", self._editar)
         self.recibido.trace_add("write", self._editar)
@@ -31,16 +33,16 @@ class PanelCobro(ctk.CTkFrame):
         efectivo = self.metodo.get() == "Efectivo"
         self.entrada.configure(state="normal" if efectivo else "disabled")
         mensaje = ""
-        color = "#4b6073"
+        color = SUAVE
         if efectivo:
             mensaje = "Déjalo vacío para pago exacto."
             if self.recibido.get().strip() and self.total is not None:
                 try:
                     _, cambio = validar_pago(self.total, self.metodo.get(), self.recibido.get())
                 except ErrorCampo as error:
-                    mensaje, color = str(error), "#a12c2b"
+                    mensaje, color = str(error), ERROR
                 else:
-                    mensaje, color = f"Cambio · {formatear_dinero(cambio)}", "#065e57"
+                    mensaje, color = f"Cambio · {formatear_dinero(cambio)}", ACENTO
         self.aviso.configure(text=mensaje, text_color=color)
 
     def actualizar(self, total):

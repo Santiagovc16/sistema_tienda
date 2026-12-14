@@ -457,9 +457,9 @@ class GestorVentas:
                 filas = conexion.execute("SELECT clave FROM configuracion WHERE substr(clave, 1, ?) = ?", (len(prefijo), prefijo))
                 return {clave[len(prefijo):] for clave, in filas}
         except sqlite3.Error as error:
-            raise ErrorDatos("No se pudo leer la configuración del inventario.") from error
+            raise ErrorDatos("No se pudo leer la configuración.") from error
 
-    def configurar_inventario(self, prefijo, valor, *, reemplazar=False, eliminar=False):
+    def guardar_configuracion(self, prefijo, valor, *, reemplazar=False, eliminar=False):
         clave = prefijo + valor
         try:
             with closing(self._conectar()) as conexion, conexion:
@@ -470,7 +470,9 @@ class GestorVentas:
                 else:
                     conexion.execute("INSERT OR IGNORE INTO configuracion (clave) VALUES (?)", (clave,))
         except sqlite3.Error as error:
-            raise ErrorDatos("No se pudo guardar la configuración del inventario.") from error
+            raise ErrorDatos("No se pudo guardar la configuración.") from error
+
+    configurar_inventario = guardar_configuracion
 
     def anular_venta(self, id_venta, motivo):
         motivo = validar_motivo(motivo)

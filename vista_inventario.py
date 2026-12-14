@@ -5,6 +5,8 @@ from tkinter import BooleanVar, StringVar, filedialog, messagebox, ttk
 
 import customtkinter as ctk
 
+from estilo_tienda import ACENTO, ERROR, FONDO, FUENTE, OPCIONES_SELECTOR, SUAVE, colorear_filas
+
 from gestor_ventas import ErrorCampo, ErrorDatos, avisos_venta, cantidad_entera, formatear_dinero, nombre_producto, texto_busqueda, total_en_centavos
 from inventario import RUTA_INVENTARIO, TARIFA_CONFIRMADA, estado_tarifa, leer_inventario, precio_para_caja, sello_archivo
 from panel_cobro import PanelCobro
@@ -37,14 +39,13 @@ class VistaInventario(ctk.CTkFrame):
         barra = ctk.CTkFrame(self, fg_color="transparent")
         barra.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         barra.grid_columnconfigure(0, weight=1)
-        self.tarifa_texto = self.app._texto(barra, "", 14, negrita=True)
-        self.tarifa_texto.grid(row=0, column=0, sticky="w")
         self.app._boton(barra, "Cargar Excel", self.elegir_archivo, width=109).grid(row=0, column=1, padx=(5, 0))
         self.app._boton(barra, "Actualizar", lambda: self.actualizar(forzar=True, avisar=True), width=90).grid(
             row=0, column=2, padx=(5, 0)
         )
-        self.archivo_texto = self.app._texto(barra, "Selecciona un Excel de inventario.", 12, "#4b6073", anchor="w")
-        self.archivo_texto.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(3, 0))
+        self.archivo_texto = self.app._texto(barra, "Selecciona un Excel de inventario.", 13, SUAVE, negrita=True,
+                                           anchor="w", wraplength=360, justify="left")
+        self.archivo_texto.grid(row=0, column=0, sticky="ew")
 
         filtros = ctk.CTkFrame(self, fg_color="transparent")
         filtros.grid(row=1, column=0, sticky="ew", pady=(0, 8))
@@ -55,7 +56,7 @@ class VistaInventario(ctk.CTkFrame):
         self.app._texto(filtros, "Existencias", 12, negrita=True).grid(row=0, column=1, sticky="w")
         ctk.CTkOptionMenu(
             filtros, variable=self.filtro_existencias, values=list(EXISTENCIAS), width=101, height=37,
-            command=lambda _: self._mostrar(), fg_color="#29465f", button_color="#25445f", button_hover_color="#173047",
+            command=lambda _: self._mostrar(), font=(FUENTE, 13), **OPCIONES_SELECTOR,
         ).grid(row=1, column=1, sticky="e", padx=(0, 8))
         ctk.CTkCheckBox(filtros, text="Por revisar", variable=self.pendientes, command=self._mostrar).grid(row=1, column=2, sticky="e")
 
@@ -74,8 +75,7 @@ class VistaInventario(ctk.CTkFrame):
         barra_scroll = ttk.Scrollbar(panel, orient="vertical", command=self.tabla.yview)
         barra_scroll.grid(row=0, column=1, sticky="ns", padx=(0, 8), pady=8)
         self.tabla.configure(yscrollcommand=barra_scroll.set)
-        self.tabla.tag_configure("revisar", foreground="#8b341d")
-        self.tabla.tag_configure("alterno", background="#f3f7fb")
+        colorear_filas(self.tabla)
         self.tabla.bind("<<TreeviewSelect>>", lambda _: self._activar_botones())
         self.tabla.bind("<Double-1>", lambda evento: self.agregar() if self.tabla.identify_row(evento.y) else None)
         self.tabla.bind("<Return>", lambda _: self.agregar())
@@ -83,7 +83,7 @@ class VistaInventario(ctk.CTkFrame):
         pie = ctk.CTkFrame(self, fg_color="transparent")
         pie.grid(row=3, column=0, sticky="ew", pady=(6, 0))
         pie.grid_columnconfigure(0, weight=1)
-        self.resultados = self.app._texto(pie, "", 12, "#4b6073", wraplength=630, justify="left")
+        self.resultados = self.app._texto(pie, "", 12, SUAVE, wraplength=630, justify="left")
         self.resultados.grid(row=0, column=0, columnspan=5, sticky="w", pady=(0, 3))
         self.app._texto(pie, "Cantidad", 12, negrita=True).grid(row=1, column=0, sticky="e", padx=(0, 5))
         entrada_cantidad = self.app._entrada(pie, self.cantidad, "1")
@@ -175,7 +175,6 @@ class VistaInventario(ctk.CTkFrame):
 
     def _mostrar(self):
         self.tarifa = estado_tarifa(datetime.now())
-        self.tarifa_texto.configure(text=self.tarifa)
         anterior = self.tabla.selection()
         self.tabla.delete(*self.tabla.get_children())
         repetidos = Counter(texto_busqueda(p.nombre) for p in self.productos.values())
@@ -297,7 +296,7 @@ class VistaInventario(ctk.CTkFrame):
         if not self.carrito:
             self.app.abrir("Inventario")
             return
-        ventana = ctk.CTkToplevel(self.app)
+        ventana = ctk.CTkToplevel(self.app, fg_color=FONDO)
         ventana.title("Venta de inventario")
         ancho, alto = 580, 490
         x = self.app.winfo_x() + (self.app.winfo_width() - ancho) // 2
@@ -324,7 +323,7 @@ class VistaInventario(ctk.CTkFrame):
         tabla.configure(yscrollcommand=barra.set)
         texto_total = self.app._texto(ventana, "", 15, negrita=True)
         texto_total.grid(row=2, column=0, sticky="w", padx=15, pady=(5, 0))
-        aviso = self.app._texto(ventana, "", 12, "#a12c2b", wraplength=450, justify="left", height=18)
+        aviso = self.app._texto(ventana, "", 12, ERROR, wraplength=450, justify="left", height=18)
         aviso.grid(row=3, column=0, sticky="w", padx=15)
         cobro = PanelCobro(ventana, self.app)
         cobro.grid(row=4, column=0, sticky="w", padx=15, pady=(1, 2))
@@ -385,7 +384,7 @@ class VistaInventario(ctk.CTkFrame):
                 metodo, recibido, cambio = cobro.valores()
                 ventas = self.tienda.registrar_lote(lineas, fecha=momento, metodo_pago=metodo, recibido=recibido)
             except ErrorCampo as error:
-                cobro.aviso.configure(text=str(error), text_color="#a12c2b")
+                cobro.aviso.configure(text=str(error), text_color=ERROR)
                 cobro.entrada.focus_set()
                 return
             except (ErrorDatos, ValueError) as error:
@@ -399,7 +398,7 @@ class VistaInventario(ctk.CTkFrame):
             mensaje = f"Venta #{ventas[0].id} · {formatear_dinero(total)} · {metodo}"
             if cambio:
                 mensaje += f" · Cambio {formatear_dinero(cambio)}"
-            self.app._estado(mensaje, "#065e57")
+            self.app._estado(mensaje, ACENTO)
 
         self.app._boton(acciones, "Quitar producto", retirar, width=110).pack(side="left", padx=(0, 5))
         self.app._boton(acciones, "Cerrar", ventana.destroy, width=70).pack(side="left", padx=(0, 5))
