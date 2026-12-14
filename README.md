@@ -48,10 +48,11 @@ También puedes ejecutar `main.py` para usar la interfaz de consola. En la venta
 
 ## Cuadrar el efectivo
 
-1. Abre **Cierre de caja** con `F6` y elige la fecha. Registra en **Base inicial** el efectivo con el que abrió la caja.
-2. Usa **Registrar movimiento** para las entradas o salidas ajenas a una venta. Indica el monto y el motivo.
-3. Revisa el efectivo esperado. Se calcula sumando la base, las ventas vigentes en efectivo y las entradas, y restando las salidas. Transferencias, tarjetas y ventas sin medio registrado aparecen en su propio renglón.
-4. Pulsa **Cierre de caja** y escribe el efectivo contado. El programa guarda la diferencia y el desglose del momento. Si luego se corrige una operación, puedes guardar otro cierre. Haz doble clic en cualquier cierre para consultar y copiar su detalle.
+1. Abre **Cierre de caja** con `F6` y elige el día. En **Fondo de cambio** registra el dinero con el que abrió el cajón. Si abrió vacío, registra `0`.
+2. Usa **Registrar entrada o retiro** para el efectivo ajeno a una venta, como cambio adicional, un pago a proveedor o un retiro para guardar dinero. Indica el monto y el motivo.
+3. El **Efectivo esperado** suma el fondo, las ventas en efectivo y las entradas, y resta los retiros. Las transferencias y tarjetas aparecen en el total de ventas y por separado del efectivo. Las ventas sin medio registrado quedan pendientes de clasificar.
+4. En **Contar y cerrar caja**, escribe cuántos billetes y monedas tienes o elige **Escribir total** si ya contaste. La pantalla muestra **Caja cuadrada**, cuánto falta o cuánto sobra. Puedes dejar una observación y guardar.
+5. En **Cierres guardados**, abre **Ver detalle** para revisar o copiar las cifras, la observación y el conteo por denominación. Si luego se corrige una operación, puedes guardar un nuevo cierre conservando el anterior.
 
 ## Importar Excel
 
@@ -77,7 +78,7 @@ Instala [Inno Setup 6 o 7](https://jrsoftware.org/inno-setup/downloads) y prepar
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install pyinstaller==6.22.3
-.\instalador\compilar.ps1 -Python .\.venv\Scripts\python.exe -Version 1.7.0
+.\instalador\compilar.ps1 -Python .\.venv\Scripts\python.exe -Version 1.8.0
 ```
 
 El instalador y su suma SHA-256 se generan en `dist\`. Al subir una etiqueta con el formato `v1.0.0`, GitHub Actions compila, prueba la instalación y publica ambos archivos en Releases. También puedes ejecutar el flujo **Instalador de Windows** manualmente con una etiqueta existente.

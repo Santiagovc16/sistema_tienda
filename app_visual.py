@@ -40,7 +40,7 @@ class TiendaApp(ctk.CTk):
         self.tienda = tienda if tienda is not None else GestorVentas()
         ctk.set_appearance_mode("light")
         super().__init__(fg_color=FONDO)
-        self.title("Sistema Tienda v1.7.0")
+        self.title("Sistema Tienda v1.8.0")
         icono = Path(__file__).resolve().parent / "recursos" / "SistemaTienda.ico"
         if sys.platform == "win32" and icono.is_file():
             self.iconbitmap(str(icono))
@@ -375,7 +375,7 @@ class TiendaApp(ctk.CTk):
             "Inventario": ("Inventario y precios", "Consulta existencias y agrega productos a una venta."),
             "Historial": ("Historial de ventas", "Selecciona una venta para consultar, corregir o eliminar el registro."),
             "Resumen": ("Resumen de ventas", "Consulta los productos más vendidos y cuándo reponer existencias."),
-            "Cierre de caja": ("Cierre de caja", "Cuenta el efectivo y compara el resultado con los movimientos registrados."),
+            "Cierre de caja": ("Cierre de caja", "Registra el fondo y los retiros, cuenta el efectivo y guarda el resultado."),
         }
         if nombre != self.pantalla:
             self._estado("")

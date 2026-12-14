@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -5,7 +6,7 @@ from contextlib import closing
 from datetime import date, datetime
 from pathlib import Path
 
-from cierre_caja import ControlCaja
+from cierre_caja import ControlCaja, contar_efectivo, resultado_caja
 from gestor_ventas import ErrorCampo, ErrorDatos, GestorVentas
 from restauracion import leer_respaldo
 
@@ -97,3 +98,65 @@ class CierreCajaTest(unittest.TestCase):
         nueva.restaurar_respaldo(leer_respaldo(archivo, nueva.archivo))
         self.assertEqual(nueva.consultar_pago(numero), (lineas, pago, cambios))
         self.assertEqual(ControlCaja(nueva).consultar(self.hoy), (resumen, movimientos, [cierre]))
+
+    def test_conteo_por_piezas_guarda_desglose_y_nota_sin_cambiar_el_esperado(self):
+        self.tienda.registrar_venta("Pan", "10000", 1, metodo_pago="Efectivo", recibido="50000")
+        self.tienda.registrar_venta("Leche", "4000", 1, metodo_pago="Transferencia")
+        self.tienda.registrar_venta("Huevos", "5000", 1, metodo_pago="Tarjeta")
+        self.tienda.registrar_venta("Fruta", "1000", 1)
+        self.control.guardar_base(self.hoy, "20000")
+        self.control.registrar_movimiento(self.hoy, "Entrada", "5000", "Trajeron cambio")
+        self.control.registrar_movimiento(self.hoy, "Salida", "2500", "Pago a proveedor")
+        resumen, _, _ = self.control.consultar(self.hoy)
+        self.assertEqual(resumen.esperado, 3_250_000)
+        self.assertEqual(resumen.ventas, 2_000_000)
+        conteo = contar_efectivo({20000: "1", 10000: "01", 1000: "1", 500: "2", 100: "00"}, "50,50")
+        self.assertEqual(conteo.total, 3_205_050)
+        cierre = self.control.cerrar(self.hoy, "32050,50", resumen, conteo=conteo, nota="  Faltó    cambio al contar. ")
+        self.assertEqual(cierre.diferencia, -44950)
+        self.assertEqual(resultado_caja(cierre.diferencia), "Faltan $ 449,50")
+        self.assertEqual(resultado_caja(44950), "Sobran $ 449,50")
+        self.assertEqual(resultado_caja(0), "Caja cuadrada")
+        self.assertEqual(cierre.nota, "Faltó cambio al contar.")
+        self.assertEqual(self.control.consultar(self.hoy)[2], [cierre])
+        copia = self.ruta / "respaldo_conteo.sqlite3"
+        self.tienda.respaldar(copia)
+        nueva = GestorVentas(self.ruta / "caja_nueva.sqlite3")
+        nueva.restaurar_respaldo(leer_respaldo(copia, nueva.archivo))
+        self.assertEqual(ControlCaja(nueva).consultar(self.hoy)[2], [cierre])
+
+    def test_valida_piezas_totales_y_distingue_fondo_cero_de_fondo_pendiente(self):
+        self.assertFalse(self.control.consultar(self.hoy)[0].fondo_registrado)
+        self.control.guardar_base(self.hoy, "0")
+        self.assertTrue(self.control.consultar(self.hoy)[0].fondo_registrado)
+        for cantidad in ("-1", "1,5", "dos"):
+            with self.assertRaisesRegex(ValueError, "cantidad de piezas entera"):
+                contar_efectivo({5000: cantidad})
+        with self.assertRaisesRegex(ValueError, "importe válido"):
+            contar_efectivo({}, "-500")
+        with self.assertRaisesRegex(ValueError, "supera el monto"):
+            contar_efectivo({100000: "1000000000000000"})
+        conteo = contar_efectivo({5000: "2"})
+        resumen = self.control.consultar(self.hoy)[0]
+        with self.assertRaisesRegex(ValueError, "debe sumar"):
+            self.control.cerrar(self.hoy, "9000", resumen, conteo=conteo)
+        self.assertFalse(self.control.consultar(self.hoy)[2])
+
+    def test_cierre_v17_sin_desglose_conserva_su_total_y_su_resultado(self):
+        resumen = dict(base=350000, efectivo=250000, transferencia=0, tarjeta=0, sin_registrar=0, entradas=0, salidas=0, operaciones=1)
+        fecha = f"{self.hoy} 11:00:00"
+        with closing(sqlite3.connect(self.tienda.archivo)) as conexion, conexion:
+            conexion.execute(
+                "INSERT INTO cierres_caja (dia, fecha, efectivo_contado, resumen) VALUES (?, ?, ?, ?)",
+                (self.hoy.isoformat(), fecha, 650000, json.dumps(resumen)),
+            )
+        cierre = self.control.consultar(self.hoy)[2][0]
+        self.assertEqual(cierre.resumen.esperado, 600000)
+        self.assertEqual(resultado_caja(cierre.diferencia), "Sobran $ 500,00")
+        self.assertIsNone(cierre.conteo)
+        self.assertEqual(cierre.nota, "")
+        copia = self.ruta / "respaldo_v17.sqlite3"
+        self.tienda.respaldar(copia)
+        nueva = GestorVentas(self.ruta / "caja_nueva.sqlite3")
+        nueva.restaurar_respaldo(leer_respaldo(copia, nueva.archivo))
+        self.assertEqual(ControlCaja(nueva).consultar(self.hoy)[2], [cierre])

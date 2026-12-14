@@ -5,7 +5,7 @@ from dataclasses import dataclass, fields
 from datetime import date, datetime
 from pathlib import Path
 
-from cierre_caja import leer_resumen_caja
+from cierre_caja import leer_cierre_caja
 from gestor_ventas import ErrorDatos, ImporteVenta, METODOS_PAGO
 
 TABLAS = (
@@ -83,7 +83,7 @@ def _validar_registros(tablas):
     for _, dia, fecha, contado, resumen in datos["cierres_caja"]:
         date.fromisoformat(dia)
         datetime.fromisoformat(fecha)
-        leer_resumen_caja(resumen)
+        leer_cierre_caja(fecha, contado, resumen)
         if contado < 0:
             raise ValueError("Cierre de caja inválido.")
 
