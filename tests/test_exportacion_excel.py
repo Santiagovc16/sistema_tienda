@@ -22,7 +22,7 @@ class ExportacionExcelTest(unittest.TestCase):
         exportar_ventas_excel(self.destino, ventas, periodo="Últimos 7 días", estado="Todas", busqueda="café")
 
     def test_tabla_editable_con_filtros_fechas_numeros_y_total_vigente(self):
-        anulada = replace(self.venta, id=11, anulada_en="2026-12-13 16:30:00")
+        anulada = replace(self.venta, id=11, anulada_en="2026-12-13 16:30:00", lote_id=10, metodo_pago="Transferencia")
         papelera = replace(self.venta, id=12, eliminada_en="2026-12-13 18:00:03")
         self.exportar([self.venta, anulada, papelera])
 
@@ -30,8 +30,8 @@ class ExportacionExcelTest(unittest.TestCase):
         try:
             hoja = libro["Ventas"]
             self.assertEqual(hoja.freeze_panes, "A9")
-            self.assertEqual(hoja.tables["VentasExportadas"].ref, "A8:H11")
-            self.assertEqual(hoja.tables["VentasExportadas"].autoFilter.ref, "A8:H11")
+            self.assertEqual(hoja.tables["VentasExportadas"].ref, "A8:J11")
+            self.assertEqual(hoja.tables["VentasExportadas"].autoFilter.ref, "A8:J11")
             self.assertIn("Últimos 7 días", hoja["A3"].value)
             self.assertIn("café", hoja["A3"].value)
             self.assertEqual([hoja[celda].value for celda in ("A6", "C6", "E6")], [3, 1, 25000.50])
@@ -39,6 +39,7 @@ class ExportacionExcelTest(unittest.TestCase):
             self.assertEqual([hoja[celda].value for celda in ("D9", "E9", "F9")], [12500.25, 2, 25000.50])
             self.assertEqual([hoja[f"G{fila}"].value for fila in range(9, 12)], ["Vigente", "Anulada", "En papelera"])
             self.assertEqual(hoja["H11"].value, datetime(2026, 12, 13, 18, 0, 3))
+            self.assertEqual([hoja[celda].value for celda in ("I9", "I10", "J10")], ["Sin registrar", "Transferencia", 10])
         finally:
             libro.close()
 

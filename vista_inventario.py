@@ -7,6 +7,9 @@ import customtkinter as ctk
 
 from gestor_ventas import ErrorCampo, ErrorDatos, avisos_venta, cantidad_entera, formatear_dinero, nombre_producto, texto_busqueda, total_en_centavos
 from inventario import RUTA_INVENTARIO, TARIFA_CONFIRMADA, estado_tarifa, leer_inventario, precio_para_caja, sello_archivo
+from panel_cobro import PanelCobro
+
+EXISTENCIAS = ("Todas", "5 o menos", "Agotadas", "Sin dato")
 
 
 class VistaInventario(ctk.CTkFrame):
@@ -23,6 +26,7 @@ class VistaInventario(ctk.CTkFrame):
         self.tarifa = ""
         self.buscar = StringVar(self)
         self.pendientes = BooleanVar(self)
+        self.filtro_existencias = StringVar(self, value=EXISTENCIAS[0])
         self.cantidad = StringVar(self, value="1")
         self._crear_controles()
         self.buscar.trace_add("write", lambda *_: self._mostrar())
@@ -48,7 +52,12 @@ class VistaInventario(ctk.CTkFrame):
         self.app._texto(filtros, "Buscar producto", 12, negrita=True).grid(row=0, column=0, sticky="w")
         self.entrada_buscar = self.app._entrada(filtros, self.buscar, "")
         self.entrada_buscar.grid(row=1, column=0, sticky="ew", padx=(0, 10))
-        ctk.CTkCheckBox(filtros, text="Por revisar", variable=self.pendientes, command=self._mostrar).grid(row=1, column=1, sticky="e")
+        self.app._texto(filtros, "Existencias", 12, negrita=True).grid(row=0, column=1, sticky="w")
+        ctk.CTkOptionMenu(
+            filtros, variable=self.filtro_existencias, values=list(EXISTENCIAS), width=101, height=37,
+            command=lambda _: self._mostrar(), fg_color="#29465f", button_color="#25445f", button_hover_color="#173047",
+        ).grid(row=1, column=1, sticky="e", padx=(0, 8))
+        ctk.CTkCheckBox(filtros, text="Por revisar", variable=self.pendientes, command=self._mostrar).grid(row=1, column=2, sticky="e")
 
         panel = self.app._tarjeta(self)
         panel.grid(row=2, column=0, sticky="nsew")
@@ -171,6 +180,7 @@ class VistaInventario(ctk.CTkFrame):
         self.tabla.delete(*self.tabla.get_children())
         repetidos = Counter(texto_busqueda(p.nombre) for p in self.productos.values())
         consulta = texto_busqueda(self.buscar.get().strip())
+        filtro = self.filtro_existencias.get()
         pendientes = 0
         visibles = 0
         for p in self.productos.values():
@@ -179,6 +189,12 @@ class VistaInventario(ctk.CTkFrame):
             pendientes += revisar
             clave = texto_busqueda(p.nombre)
             if consulta not in clave or (self.pendientes.get() and not revisar):
+                continue
+            if filtro == "Sin dato" and p.cantidad is not None:
+                continue
+            if filtro == "Agotadas" and p.cantidad != 0:
+                continue
+            if filtro == "5 o menos" and (p.cantidad is None or p.cantidad > 5):
                 continue
             nombre = f"{p.nombre} · fila {p.fila}" if repetidos[clave] > 1 else p.nombre
             dia = formatear_dinero(p.dia) if p.dia is not None else "—"
@@ -275,11 +291,11 @@ class VistaInventario(ctk.CTkFrame):
             return
         ventana = ctk.CTkToplevel(self.app)
         ventana.title("Venta de inventario")
-        ancho, alto = 580, 410
+        ancho, alto = 580, 490
         x = self.app.winfo_x() + (self.app.winfo_width() - ancho) // 2
         y = self.app.winfo_y() + (self.app.winfo_height() - alto) // 2
         ventana.geometry(f"{ancho}x{alto}{x:+d}{y:+d}")
-        ventana.minsize(480, 340)
+        ventana.minsize(480, 390)
         ventana.transient(self.app)
         ventana.grid_columnconfigure(0, weight=1)
         ventana.grid_rowconfigure(1, weight=1)
@@ -302,8 +318,10 @@ class VistaInventario(ctk.CTkFrame):
         texto_total.grid(row=2, column=0, sticky="w", padx=15, pady=(5, 0))
         aviso = self.app._texto(ventana, "", 12, "#a12c2b", wraplength=450, justify="left", height=18)
         aviso.grid(row=3, column=0, sticky="w", padx=15)
+        cobro = PanelCobro(ventana, self.app)
+        cobro.grid(row=4, column=0, sticky="w", padx=15, pady=(1, 2))
         acciones = ctk.CTkFrame(ventana, fg_color="transparent")
-        acciones.grid(row=4, column=0, sticky="e", padx=15, pady=(4, 10))
+        acciones.grid(row=5, column=0, sticky="e", padx=15, pady=(4, 10))
         cotizacion = ()
 
         def mostrar(mensaje=""):
@@ -325,8 +343,19 @@ class VistaInventario(ctk.CTkFrame):
                              formatear_dinero(precio) if precio is not None else "—",
                              formatear_dinero(importe) if importe is not None else "—"))
             texto_total.configure(text=f"{estado_tarifa(momento)} · {formatear_dinero(total) if cotizacion else '—'}")
+            cobro.actualizar(total if cotizacion else None)
             if not mensaje:
                 avisos = list(dict.fromkeys(aviso for _, _, cantidad, precio in cotizacion for _, aviso in avisos_venta(precio, cantidad)))
+                faltantes = []
+                for fila, nombre, cantidad, _ in cotizacion:
+                    disponibles = self.productos[fila].cantidad
+                    if disponibles is not None and cantidad > disponibles:
+                        faltantes.append((nombre, disponibles))
+                if len(faltantes) == 1:
+                    nombre, disponibles = faltantes[0]
+                    avisos.append(f"Excel muestra {disponibles} unidades de {self.app._nombre_corto(nombre, 25)}.")
+                elif faltantes:
+                    avisos.append(f"{len(faltantes)} productos superan las existencias del Excel.")
                 mensaje = " ".join(avisos)
             aviso.configure(text=mensaje)
             guardar.configure(state="normal" if cotizacion else "disabled")
@@ -345,7 +374,12 @@ class VistaInventario(ctk.CTkFrame):
                     mostrar("Cambió un precio o la tarifa. Revisa los nuevos importes antes de guardar.")
                     return
                 lineas = [(nombre, precio_para_caja(precio), cantidad) for _, nombre, cantidad, precio in nuevas]
-                ventas = self.tienda.registrar_lote(lineas, fecha=momento)
+                metodo, recibido, cambio = cobro.valores()
+                ventas = self.tienda.registrar_lote(lineas, fecha=momento, metodo_pago=metodo, recibido=recibido)
+            except ErrorCampo as error:
+                cobro.aviso.configure(text=str(error), text_color="#a12c2b")
+                cobro.entrada.focus_set()
+                return
             except (ErrorDatos, ValueError) as error:
                 mostrar(str(error))
                 return
@@ -354,7 +388,10 @@ class VistaInventario(ctk.CTkFrame):
             ventana.destroy()
             total = sum(v.total_centavos for v in ventas)
             self.app.abrir("Caja")
-            self.app._estado(f"Venta #{ventas[0].id} registrada · {formatear_dinero(total)}", "#065e57")
+            mensaje = f"Venta #{ventas[0].id} · {formatear_dinero(total)} · {metodo}"
+            if cambio:
+                mensaje += f" · Cambio {formatear_dinero(cambio)}"
+            self.app._estado(mensaje, "#065e57")
 
         self.app._boton(acciones, "Quitar producto", retirar, width=110).pack(side="left", padx=(0, 5))
         self.app._boton(acciones, "Cerrar", ventana.destroy, width=70).pack(side="left", padx=(0, 5))

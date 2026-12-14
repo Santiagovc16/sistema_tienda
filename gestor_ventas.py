@@ -12,14 +12,18 @@ from pathlib import Path
 from unicodedata import combining, normalize
 
 MAX_SQLITE = 2**63 - 1
+METODOS_PAGO = ("Efectivo", "Transferencia", "Tarjeta")
+PAGO_SIN_REGISTRAR = "Sin registrar"
 CARPETA_APP = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 BASE_PREDETERMINADA = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share") / "SistemaTienda" / "ventas.sqlite3"
 LEGADO_PREDETERMINADO = CARPETA_APP / "datos" / "ventas.json"
 CONSULTA_VENTAS = """
-    SELECT v.fecha, v.producto, v.precio_centavos, v.cantidad, v.total_centavos, v.id, a.fecha, a.motivo, e.fecha, l.lote_id
+    SELECT v.fecha, v.producto, v.precio_centavos, v.cantidad, v.total_centavos, v.id, a.fecha, a.motivo, e.fecha,
+           l.lote_id, p.metodo
     FROM ventas v LEFT JOIN anulaciones a ON a.venta_id = v.id
     LEFT JOIN ventas_eliminadas e ON e.venta_id = v.id
     LEFT JOIN ventas_lote l ON l.venta_id = v.id
+    LEFT JOIN pagos_venta p ON p.operacion_id = COALESCE(l.lote_id, v.id)
 """
 
 
@@ -45,6 +49,7 @@ class Venta:
     motivo_anulacion: str | None = None
     eliminada_en: str | None = None
     lote_id: int | None = None
+    metodo_pago: str | None = None
 
     @property
     def estado(self):
@@ -120,6 +125,27 @@ def precio_en_centavos(valor):
     return int(precio * 100)
 
 
+def monto_no_negativo(valor):
+    texto = str(valor).strip()
+    if re.fullmatch(r"0+(?:[.,]0{1,2})?", texto):
+        return 0
+    return precio_en_centavos(valor)
+
+
+def validar_pago(total, metodo, recibido=""):
+    if metodo not in METODOS_PAGO:
+        raise ErrorCampo("pago", "Elige el medio de pago.")
+    if metodo != "Efectivo" or not str(recibido).strip():
+        return total, 0
+    try:
+        entregado = precio_en_centavos(recibido)
+    except ErrorCampo as error:
+        raise ErrorCampo("pago", f"Efectivo recibido · {error}") from error
+    if entregado < total:
+        raise ErrorCampo("pago", "El efectivo recibido es menor que el total.")
+    return entregado, entregado - total
+
+
 def cantidad_entera(valor):
     texto = str(valor).strip()
     if not texto:
@@ -189,6 +215,8 @@ def comprobante_venta(venta):
         lineas.append(f"Enviada a la papelera · {formatear_fecha(venta.eliminada_en)}")
     if venta.lote_id:
         lineas.append(f"Operación #{venta.lote_id}")
+    if venta.metodo_pago:
+        lineas.append(f"Medio de pago · {venta.metodo_pago}")
     return "\n".join(lineas)
 
 
@@ -243,6 +271,30 @@ class GestorVentas:
                         venta_id INTEGER PRIMARY KEY REFERENCES ventas(id),
                         lote_id INTEGER NOT NULL REFERENCES ventas(id)
                     );
+                    CREATE TABLE IF NOT EXISTS pagos_venta (
+                        operacion_id INTEGER PRIMARY KEY REFERENCES ventas(id),
+                        metodo TEXT NOT NULL CHECK(metodo IN ('Efectivo', 'Transferencia', 'Tarjeta')),
+                        recibido INTEGER NOT NULL CHECK(recibido > 0),
+                        cambio INTEGER NOT NULL CHECK(cambio >= 0 AND cambio < recibido)
+                    );
+                    CREATE TABLE IF NOT EXISTS correcciones_pago (
+                        id INTEGER PRIMARY KEY, operacion_id INTEGER NOT NULL REFERENCES ventas(id),
+                        fecha TEXT NOT NULL, motivo TEXT NOT NULL, anterior TEXT NOT NULL, nuevo TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS correcciones_pago_por_operacion ON correcciones_pago(operacion_id, id);
+                    CREATE TABLE IF NOT EXISTS bases_caja (
+                        dia TEXT PRIMARY KEY, monto INTEGER NOT NULL CHECK(monto >= 0)
+                    );
+                    CREATE TABLE IF NOT EXISTS movimientos_caja (
+                        id INTEGER PRIMARY KEY, dia TEXT NOT NULL, fecha TEXT NOT NULL,
+                        monto INTEGER NOT NULL CHECK(monto <> 0), motivo TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS movimientos_por_dia ON movimientos_caja(dia, id);
+                    CREATE TABLE IF NOT EXISTS cierres_caja (
+                        id INTEGER PRIMARY KEY, dia TEXT NOT NULL, fecha TEXT NOT NULL,
+                        efectivo_contado INTEGER NOT NULL CHECK(efectivo_contado >= 0), resumen TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS cierres_por_dia ON cierres_caja(dia, id);
                     """
                 )
                 if legado is not None:
@@ -300,29 +352,104 @@ class GestorVentas:
         )
         return registro.lastrowid
 
-    def registrar_venta(self, producto, precio, cantidad):
-        venta = preparar_venta(datetime.now(), nombre_producto(producto), precio, cantidad)
-        try:
-            with closing(self._conectar()) as conexion, conexion:
-                id_venta = self._insertar(conexion, venta)
-        except sqlite3.Error as error:
-            raise ErrorDatos("No se pudo guardar la venta. Tus datos siguen en el formulario.") from error
-        return replace(venta, id=id_venta)
+    def registrar_venta(self, producto, precio, cantidad, *, metodo_pago=None, recibido=""):
+        return self.registrar_lote([(producto, precio, cantidad)], metodo_pago=metodo_pago, recibido=recibido)[0]
 
-    def registrar_lote(self, lineas, *, fecha=None):
+    def registrar_lote(self, lineas, *, fecha=None, metodo_pago=None, recibido=""):
         momento = fecha if fecha is not None else datetime.now()
         preparadas = [preparar_venta(momento, nombre_producto(nombre), precio, cantidad) for nombre, precio, cantidad in lineas]
         if not preparadas:
             raise ValueError("Agrega al menos un producto a la venta.")
+        if metodo_pago is not None:
+            total = sum(venta.total_centavos for venta in preparadas)
+            if total > MAX_SQLITE:
+                raise ErrorCampo("pago", "El total supera el monto admitido para un cobro.")
+            entregado, cambio = validar_pago(total, metodo_pago, recibido)
         try:
             with closing(self._conectar()) as conexion, conexion:
                 ids = [self._insertar(conexion, venta) for venta in preparadas]
                 lote = ids[0] if len(ids) > 1 else None
                 if lote is not None:
                     conexion.executemany("INSERT INTO ventas_lote (venta_id, lote_id) VALUES (?, ?)", ((id_venta, lote) for id_venta in ids))
+                if metodo_pago is not None:
+                    conexion.execute("INSERT INTO pagos_venta VALUES (?, ?, ?, ?)", (ids[0], metodo_pago, entregado, cambio))
         except sqlite3.Error as error:
             raise ErrorDatos("No se pudo guardar la venta. Tus productos siguen en la lista.") from error
-        return [replace(venta, id=id_venta, lote_id=lote) for venta, id_venta in zip(preparadas, ids)]
+        return [replace(venta, id=id_venta, lote_id=lote, metodo_pago=metodo_pago) for venta, id_venta in zip(preparadas, ids)]
+
+    @staticmethod
+    def _operacion(conexion, numero):
+        filas = conexion.execute(CONSULTA_VENTAS + " WHERE COALESCE(l.lote_id, v.id) = ? ORDER BY v.id", (numero,))
+        ventas = [Venta(*fila) for fila in filas]
+        if not ventas:
+            raise ErrorDatos("La operación ya no está disponible.")
+        pago = conexion.execute("SELECT metodo, recibido, cambio FROM pagos_venta WHERE operacion_id = ?", (numero,)).fetchone()
+        return ventas, pago
+
+    def consultar_pago(self, numero):
+        try:
+            with closing(self._conectar()) as conexion, conexion:
+                conexion.execute("BEGIN")
+                ventas, pago = self._operacion(conexion, numero)
+                correcciones = conexion.execute(
+                    "SELECT fecha, motivo, anterior, nuevo FROM correcciones_pago WHERE operacion_id = ? ORDER BY id DESC", (numero,),
+                ).fetchall()
+        except sqlite3.Error as error:
+            raise ErrorDatos("No se pudieron consultar los datos del pago.") from error
+        return ventas, pago, correcciones
+
+    def corregir_pago(self, numero, metodo, recibido, motivo, *, esperado):
+        razon = validar_motivo(motivo)
+        try:
+            with closing(self._conectar()) as conexion, conexion:
+                conexion.execute("BEGIN IMMEDIATE")
+                ventas, previo = self._operacion(conexion, numero)
+                vigentes = [venta for venta in ventas if venta.estado == "Vigente"]
+                total = sum(venta.total_centavos for venta in vigentes)
+                if (total, previo) != esperado:
+                    raise ErrorDatos("La operación cambió. Vuelve a abrir el pago para actualizarlo.")
+                if not vigentes or not 0 < total <= MAX_SQLITE:
+                    raise ErrorDatos("La operación debe tener un total vigente válido para cambiar el pago.")
+                entregado, cambio = validar_pago(total, metodo, recibido)
+                nuevo = (metodo, entregado, cambio)
+                if nuevo == previo:
+                    raise ValueError("Cambia el medio o el efectivo recibido para guardar.")
+                conexion.execute(
+                    "INSERT INTO pagos_venta VALUES (?, ?, ?, ?) ON CONFLICT(operacion_id) DO UPDATE "
+                    "SET metodo = excluded.metodo, recibido = excluded.recibido, cambio = excluded.cambio",
+                    (numero, *nuevo),
+                )
+                fecha = datetime.now().isoformat(sep=" ", timespec="seconds")
+                conexion.execute(
+                    "INSERT INTO correcciones_pago (operacion_id, fecha, motivo, anterior, nuevo) VALUES (?, ?, ?, ?, ?)",
+                    (numero, fecha, razon, json.dumps(previo, ensure_ascii=False), json.dumps(nuevo, ensure_ascii=False)),
+                )
+        except sqlite3.Error as error:
+            raise ErrorDatos("No se pudo guardar la corrección del pago.") from error
+
+    def comprobante_operacion(self, venta):
+        if venta.lote_id is None and venta.metodo_pago is None:
+            return comprobante_venta(venta)
+        numero = venta.lote_id or venta.id
+        ventas, pago, correcciones = self.consultar_pago(numero)
+        lineas = ["Sistema Tienda · Comprobante interno", f"Operación #{numero}", formatear_fecha(ventas[0].fecha), ""]
+        for renglon in ventas:
+            texto = f"{renglon.cantidad} × {renglon.producto} · {formatear_dinero(renglon.total_centavos)}"
+            if renglon.estado != "Vigente":
+                texto += f" · {renglon.estado}"
+            lineas.append(texto)
+        total = sum(renglon.total_centavos for renglon in ventas if renglon.estado == "Vigente")
+        lineas.extend(("", f"Total vigente · {formatear_dinero(total)}"))
+        if pago:
+            metodo, recibido, cambio = pago
+            lineas.append(f"Medio de pago · {metodo}")
+            if recibido - cambio != total:
+                lineas.append(f"Importe del pago registrado · {formatear_dinero(recibido - cambio)}")
+            if metodo == "Efectivo":
+                lineas.extend((f"Efectivo recibido · {formatear_dinero(recibido)}", f"Cambio entregado · {formatear_dinero(cambio)}"))
+            if correcciones:
+                lineas.append(f"Pago corregido el {formatear_fecha(correcciones[0][0])}")
+        return "\n".join(lineas)
 
     def leer_configuracion(self, prefijo):
         try:

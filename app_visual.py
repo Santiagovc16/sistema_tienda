@@ -1,6 +1,7 @@
 ﻿from collections import Counter
 from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
+import json
 import sys
 from pathlib import Path
 from tkinter import Canvas, Frame, Misc, StringVar, filedialog, messagebox, ttk
@@ -9,12 +10,14 @@ import customtkinter as ctk
 
 from exportacion_excel import exportar_ventas_excel
 from gestor_ventas import (
-    ErrorCampo, ErrorDatos, GestorVentas, avisos_venta, cantidad_entera, comprobante_venta,
+    METODOS_PAGO, PAGO_SIN_REGISTRAR, ErrorCampo, ErrorDatos, GestorVentas, avisos_venta, cantidad_entera,
     formatear_dinero, formatear_fecha, nombre_producto, precio_en_centavos, texto_busqueda, total_en_centavos,
     validar_motivo,
 )
 from importacion_excel import leer_ventas_excel
+from panel_cobro import PanelCobro
 from restauracion import leer_respaldo
+from vista_cierre import VistaCierre
 from vista_inventario import VistaInventario
 
 FONDO = "#eef3f8"
@@ -38,7 +41,7 @@ class TiendaApp(ctk.CTk):
         self.tienda = tienda if tienda is not None else GestorVentas()
         ctk.set_appearance_mode("light")
         super().__init__(fg_color=FONDO)
-        self.title("Sistema Tienda v1.5.0")
+        self.title("Sistema Tienda v1.6.0")
         icono = Path(__file__).resolve().parent / "recursos" / "SistemaTienda.ico"
         if sys.platform == "win32" and icono.is_file():
             self.iconbitmap(str(icono))
@@ -86,6 +89,9 @@ class TiendaApp(ctk.CTk):
             self.vistas[nombre] = vista
 
         self._configurar_tabla()
+        self.cierre_caja = VistaCierre(contenedor, self)
+        self.cierre_caja.grid(row=0, column=0, sticky="nsew")
+        self.vistas["Cierre de caja"] = self.cierre_caja
         self.inventario = VistaInventario(contenedor, self)
         self.inventario.grid(row=0, column=0, sticky="nsew")
         self.vistas["Inventario"] = self.inventario
@@ -95,11 +101,11 @@ class TiendaApp(ctk.CTk):
 
         self.estado = self._texto(cuerpo, "", 13, SUAVE, wraplength=620, justify="left")
         self.estado.grid(row=2, column=0, sticky="w", pady=(7, 0))
-        self._estado("Las ventas se guardan en este equipo.")
-        for tecla, vista in (("F2", "Caja"), ("F3", "Historial"), ("F4", "Resumen"), ("F5", "Inventario")):
+        for tecla, vista in (("F2", "Caja"), ("F3", "Historial"), ("F4", "Resumen"), ("F5", "Inventario"), ("F6", "Cierre de caja")):
             self.bind(f"<{tecla}>", lambda evento, nombre=vista: self.abrir(nombre))
         self.inventario.leer_preferencias(buscar_descargas=tienda is None)
         self.abrir("Caja")
+        self._estado("Las ventas se guardan en este equipo.")
         self._sondeo_inventario = self.after(2000, self._sondear_inventario)
 
     def _sondear_inventario(self):
@@ -144,7 +150,7 @@ class TiendaApp(ctk.CTk):
         lateral.grid(row=0, column=0, sticky="ns")
         lateral.grid_propagate(False)
         lateral.grid_columnconfigure(0, weight=1)
-        lateral.grid_rowconfigure(6, weight=1)
+        lateral.grid_rowconfigure(7, weight=1)
 
         marca = ctk.CTkFrame(lateral, fg_color="transparent")
         marca.grid(row=0, column=0, sticky="ew", padx=16, pady=(22, 30))
@@ -157,7 +163,7 @@ class TiendaApp(ctk.CTk):
             row=1, column=0, sticky="w", padx=17, pady=(0, 7)
         )
         for fila, (nombre, tecla) in enumerate((
-            ("Caja", "F2"), ("Inventario", "F5"), ("Historial", "F3"), ("Resumen", "F4"),
+            ("Caja", "F2"), ("Inventario", "F5"), ("Historial", "F3"), ("Resumen", "F4"), ("Cierre de caja", "F6"),
         ), 2):
             boton = self._boton(lateral, f"{nombre}   ·   {tecla}", lambda vista=nombre: self.abrir(vista),
                                 anchor="w")
@@ -169,10 +175,10 @@ class TiendaApp(ctk.CTk):
             ("Importar Excel", self.importar_excel), ("Crear respaldo", self.crear_respaldo),
             ("Restaurar respaldo", self.restaurar_respaldo),
         )
-        for fila, (texto, comando) in enumerate(acciones, 7):
+        for fila, (texto, comando) in enumerate(acciones, 8):
             boton = self._boton(lateral, texto, comando, width=150)
             boton.configure(fg_color="#28445d", hover_color="#345771", text_color=BLANCO)
-            boton.grid(row=fila, column=0, padx=12, pady=(0, 20 if fila == 6 + len(acciones) else 8), sticky="ew")
+            boton.grid(row=fila, column=0, padx=12, pady=(0, 20 if fila == 7 + len(acciones) else 8), sticky="ew")
 
     def _entrada(self, padre, variable, ejemplo):
         return ctk.CTkEntry(
@@ -226,16 +232,19 @@ class TiendaApp(ctk.CTk):
             variable.trace_add("write", lambda *_, clave=campo: self._campo_editado(clave))
 
         total = ctk.CTkFrame(formulario, fg_color=VERDE_CLARO, corner_radius=9)
-        total.grid(row=8, column=0, columnspan=2, sticky="ew", padx=18, pady=(1, 13))
+        total.grid(row=8, column=0, columnspan=2, sticky="ew", padx=18, pady=(1, 5))
         total.grid_columnconfigure(0, weight=1)
         self._texto(total, "Total de la venta", 13, negrita=True).grid(row=0, column=0, sticky="w", padx=12, pady=10)
         self.total_caja = self._texto(total, "—", 20, VERDE_HOVER, negrita=True)
         self.total_caja.grid(row=0, column=1, sticky="e", padx=12, pady=10)
 
+        self.cobro = PanelCobro(formulario, self)
+        self.cobro.grid(row=9, column=0, columnspan=2, sticky="ew", padx=18, pady=(0, 5))
+        self.cobro.entrada.bind("<Return>", lambda _: self.registrar())
         self.guardar = self._boton(formulario, "Registrar venta", self.registrar, principal=True)
-        self.guardar.grid(row=9, column=0, columnspan=2, sticky="ew", padx=18, pady=(0, 10))
+        self.guardar.grid(row=10, column=0, columnspan=2, sticky="ew", padx=18, pady=(0, 5))
         self.error_caja = self._texto(formulario, "", 12, ERROR, wraplength=315, justify="left")
-        self.error_caja.grid(row=10, column=0, columnspan=2, sticky="w", padx=18, pady=(0, 13))
+        self.error_caja.grid(row=11, column=0, columnspan=2, sticky="w", padx=18, pady=(0, 8))
 
         self.entry_producto.bind("<Return>", lambda evento: self._avanzar_campo("producto", "precio"))
         self.entry_precio.bind("<Return>", lambda evento: self._avanzar_campo("precio", "cantidad"))
@@ -289,8 +298,13 @@ class TiendaApp(ctk.CTk):
         self._texto(herramientas, "Estado", 12, negrita=True).grid(row=0, column=2, sticky="w", padx=(8, 0))
         self.estado_historial = self._periodos(herramientas, "Todas", self._recargar_historial, ESTADOS_HISTORIAL, ancho=104)
         self.estado_historial.grid(row=1, column=2, sticky="e", padx=(8, 0), pady=(3, 0))
-        self._boton(herramientas, "Actualizar", self._recargar_historial, width=88).grid(
-            row=1, column=3, sticky="e", padx=(10, 0), pady=(3, 0)
+        self._texto(herramientas, "Pago", 12, negrita=True).grid(row=0, column=3, sticky="w", padx=(8, 0))
+        self.pago_historial = self._periodos(
+            herramientas, "Todos", self._recargar_historial, ("Todos", *METODOS_PAGO, PAGO_SIN_REGISTRAR), ancho=122,
+        )
+        self.pago_historial.grid(row=1, column=3, sticky="e", padx=(8, 0), pady=(3, 0))
+        self._boton(herramientas, "Actualizar", self._recargar_historial, width=79).grid(
+            row=1, column=4, sticky="e", padx=(7, 0), pady=(3, 0)
         )
 
         acciones = ctk.CTkFrame(vista, fg_color="transparent")
@@ -311,12 +325,12 @@ class TiendaApp(ctk.CTk):
         tarjeta.grid(row=2, column=0, sticky="nsew")
         tarjeta.grid_columnconfigure(0, weight=1)
         tarjeta.grid_rowconfigure(0, weight=1)
-        columnas = ("fecha", "producto", "precio", "cantidad", "total", "estado")
+        columnas = ("fecha", "producto", "precio", "cantidad", "total", "estado", "pago")
         self.tabla = ttk.Treeview(tarjeta, columns=columnas, show="headings", style="Tienda.Treeview",
                                   selectmode="browse", height=5)
         self.tabla.grid(row=0, column=0, sticky="nsew", padx=(11, 0), pady=11)
-        for nombre, titulo, ancho in zip(columnas, ("Fecha y hora", "Producto", "P. unitario", "Cant.", "Total", "Estado"),
-                                        (121, 130, 98, 48, 101, 91)):
+        for nombre, titulo, ancho in zip(columnas, ("Fecha y hora", "Producto", "P. unitario", "Cant.", "Total", "Estado", "Pago"),
+                                        (113, 115, 82, 44, 88, 82, 90)):
             alineacion = "e" if nombre in ("precio", "cantidad", "total") else "w"
             self.tabla.heading(nombre, text=titulo, anchor=alineacion)
             self.tabla.column(nombre, width=ancho, minwidth=ancho // 2, anchor=alineacion, stretch=nombre == "producto")
@@ -397,7 +411,10 @@ class TiendaApp(ctk.CTk):
             "Inventario": ("Inventario y precios", "Consulta existencias y agrega productos a una venta."),
             "Historial": ("Historial de ventas", "Selecciona una venta para consultar, corregir o eliminar el registro."),
             "Resumen": ("Resumen de ventas", "Consulta ingresos, actividad y productos más vendidos."),
+            "Cierre de caja": ("Cierre de caja", "Cuenta el efectivo y compara el resultado con los movimientos registrados."),
         }
+        if nombre != self.pantalla:
+            self._estado("")
         self.pantalla = nombre
         self.vistas[nombre].lift()
         self.titulo.configure(text=textos[nombre][0])
@@ -414,6 +431,8 @@ class TiendaApp(ctk.CTk):
         elif nombre == "Inventario":
             self.inventario.sondear()
             self.after_idle(self.inventario.entrada_buscar.focus_set)
+        elif nombre == "Cierre de caja":
+            self.cierre_caja.actualizar()
         else:
             self._actualizar_resumen()
 
@@ -454,8 +473,10 @@ class TiendaApp(ctk.CTk):
         try:
             monto = total_en_centavos(self.precio.get(), self.cantidad.get())
         except ValueError:
+            self.cobro.actualizar(None)
             self.total_caja.configure(text="—")
         else:
+            self.cobro.actualizar(monto)
             self.total_caja.configure(text=formatear_dinero(monto))
 
     def _cargar_precios(self):
@@ -505,6 +526,8 @@ class TiendaApp(ctk.CTk):
         self._guardando = True
         try:
             total = total_en_centavos(self.precio.get(), self.cantidad.get())
+            self.cobro.actualizar(total)
+            metodo, recibido, cambio = self.cobro.valores()
             articulo = self._precios_recientes.get(texto_busqueda(valores["producto"]))
             avisos = avisos_venta(valores["precio"], valores["cantidad"], articulo[1] if articulo else None)
             if avisos:
@@ -513,8 +536,14 @@ class TiendaApp(ctk.CTk):
                 if not messagebox.askyesno("Revisar venta", pregunta, default="no", parent=self):
                     self.campos_caja[avisos[0][0]][0].focus_set()
                     return False
-            venta = self.tienda.registrar_venta(self.producto.get(), self.precio.get(), self.cantidad.get())
+            venta = self.tienda.registrar_venta(
+                self.producto.get(), self.precio.get(), self.cantidad.get(), metodo_pago=metodo, recibido=recibido,
+            )
         except ErrorCampo as error:
+            if error.campo == "pago":
+                self.cobro.aviso.configure(text=str(error), text_color=ERROR)
+                self.cobro.entrada.focus_set()
+                return False
             self._error_en_campo(error.campo, str(error))
             self.campos_caja[error.campo][0].focus_set()
             return False
@@ -527,8 +556,12 @@ class TiendaApp(ctk.CTk):
         self.producto.set("")
         self.precio.set("")
         self.cantidad.set("1")
+        self.cobro.limpiar()
         producto = self._nombre_corto(venta.producto, 32)
-        self._estado(f"Venta #{venta.id} registrada · {producto} · {formatear_dinero(venta.total_centavos)}", VERDE_HOVER)
+        mensaje = f"Venta #{venta.id} · {producto} · {formatear_dinero(venta.total_centavos)} · {metodo}"
+        if cambio:
+            mensaje += f" · Cambio {formatear_dinero(cambio)}"
+        self._estado(mensaje, VERDE_HOVER)
         self._cargar_hoy()
         self._cargar_precios()
         self.entry_producto.focus_set()
@@ -590,6 +623,9 @@ class TiendaApp(ctk.CTk):
             ventas = [venta for venta in ventas if numero in (str(venta.id), str(venta.lote_id))] if numero.isdecimal() else []
         else:
             ventas = [venta for venta in ventas if consulta in texto_busqueda(venta.producto)]
+        pago = self.pago_historial.get()
+        if pago != "Todos":
+            ventas = [venta for venta in ventas if (venta.metodo_pago or PAGO_SIN_REGISTRAR) == pago]
         self._historial = [venta for venta in ventas if seleccion != "Anuladas" or venta.anulada_en]
         ultima_pagina = max(0, (len(self._historial) - 1) // POR_PAGINA)
         self.pagina = min(self.pagina, ultima_pagina) if mantener_pagina else 0
@@ -609,7 +645,7 @@ class TiendaApp(ctk.CTk):
             etiquetas = ("anulada",) if venta.anulada_en or venta.eliminada_en else (("alterno",) if fila % 2 else ())
             self.tabla.insert("", "end", iid=str(venta.id), values=(
                 formatear_fecha(fecha), venta.producto, formatear_dinero(venta.precio_centavos),
-                venta.cantidad, formatear_dinero(venta.total_centavos), venta.estado,
+                venta.cantidad, formatear_dinero(venta.total_centavos), venta.estado, venta.metodo_pago or PAGO_SIN_REGISTRAR,
             ), tags=etiquetas)
         cantidad = len(self._historial)
         texto = f"{inicio + 1}–{inicio + len(pagina)} de {cantidad} ventas" if cantidad else "No se encontraron ventas."
@@ -803,9 +839,11 @@ class TiendaApp(ctk.CTk):
         self._texto(tarjeta, venta.producto, 15, negrita=True, wraplength=410, justify="left").grid(
             row=2, column=0, sticky="w", padx=15
         )
-        self._texto(tarjeta, f"{venta.cantidad} × {formatear_dinero(venta.precio_centavos)}", 13, SUAVE).grid(
-            row=3, column=0, sticky="w", padx=15
-        )
+        importe_pago = f"{venta.cantidad} × {formatear_dinero(venta.precio_centavos)} · {venta.metodo_pago or PAGO_SIN_REGISTRAR}"
+        fila_pago = ctk.CTkFrame(tarjeta, fg_color="transparent")
+        fila_pago.grid(row=3, column=0, sticky="ew", padx=15)
+        self._texto(fila_pago, importe_pago, 13, SUAVE, wraplength=280, justify="left").pack(side="left", padx=(0, 8))
+        self._boton(fila_pago, "Ver pago", lambda: self._abrir_pago(venta, detalle), width=82).pack(side="right")
         self._texto(tarjeta, formatear_dinero(venta.total_centavos), 22, negrita=True).grid(
             row=4, column=0, sticky="w", padx=15, pady=(1, 9)
         )
@@ -825,7 +863,7 @@ class TiendaApp(ctk.CTk):
 
         def copiar():
             try:
-                comprobante = comprobante_venta(self.tienda.obtener_venta(venta.id))
+                comprobante = self.tienda.comprobante_operacion(self.tienda.obtener_venta(venta.id))
             except ErrorDatos as error:
                 aviso.configure(text=str(error), text_color=ERROR)
                 return
@@ -845,6 +883,84 @@ class TiendaApp(ctk.CTk):
         detalle.wait_visibility()
         detalle.grab_set()
         detalle.focus_set()
+
+    def _abrir_pago(self, venta, detalle):
+        numero = venta.lote_id or venta.id
+        try:
+            lineas, pago, correcciones = self.tienda.consultar_pago(numero)
+        except ErrorDatos as error:
+            messagebox.showerror("Pago de la operación", str(error), parent=detalle)
+            return
+        total = sum(linea.total_centavos for linea in lineas if linea.estado == "Vigente")
+        ventana = ctk.CTkToplevel(detalle, fg_color=FONDO)
+        ventana.title(f"Pago de la operación #{numero}")
+        ventana.transient(detalle)
+        ventana.resizable(False, False)
+        panel = self._tarjeta(ventana, width=400)
+        panel.pack(padx=14, pady=14, fill="both", expand=True)
+        self._texto(panel, f"Pago de la operación #{numero}", 19, negrita=True).pack(anchor="w", padx=14, pady=(10, 2))
+        self._texto(panel, f"Total vigente · {formatear_dinero(total)}", 13, SUAVE).pack(anchor="w", padx=14)
+        if not pago:
+            self._texto(panel, "Medio de pago sin registrar", 13, SUAVE).pack(anchor="w", padx=14)
+        if correcciones:
+            self._texto(panel, "Correcciones de pago", 12, negrita=True).pack(anchor="w", padx=14, pady=(4, 0))
+            cambios = ctk.CTkTextbox(panel, width=360, height=74, wrap="word", font=("Segoe UI", 12))
+            cambios.pack(fill="x", padx=14)
+
+            def describir(datos):
+                valores = json.loads(datos)
+                if not valores:
+                    return PAGO_SIN_REGISTRAR
+                metodo, recibido, cambio = valores
+                return f"{metodo} · {formatear_dinero(recibido - cambio)}" if metodo != "Efectivo" else (
+                    f"{metodo} · Recibido {formatear_dinero(recibido)} · Cambio {formatear_dinero(cambio)}"
+                )
+
+            for fecha, motivo, anterior, nuevo in correcciones:
+                cambios.insert("end", f"{formatear_fecha(fecha)} · {motivo}\n{describir(anterior)} → {describir(nuevo)}\n\n")
+            cambios.configure(state="disabled")
+
+        def cerrar():
+            ventana.destroy()
+            detalle.grab_set()
+
+        acciones = ctk.CTkFrame(panel, fg_color="transparent")
+        if total > 0:
+            cobro = PanelCobro(panel, self)
+            cobro.pack(fill="x", padx=14, pady=(4, 2))
+            cobro.actualizar(total)
+            if pago:
+                cobro.metodo.set(pago[0])
+                if pago[0] == "Efectivo":
+                    cobro.recibido.set(formatear_dinero(pago[1])[2:])
+            motivo = StringVar(ventana)
+            self._texto(panel, "Motivo de la corrección", 12, negrita=True).pack(anchor="w", padx=14, pady=(3, 0))
+            self._entrada(panel, motivo, "").pack(fill="x", padx=14)
+            aviso = self._texto(panel, "", 12, ERROR, wraplength=345, justify="left")
+            aviso.pack(anchor="w", padx=14)
+
+            def guardar():
+                try:
+                    metodo, recibido, _ = cobro.valores()
+                    self.tienda.corregir_pago(numero, metodo, recibido, motivo.get(), esperado=(total, pago))
+                except (ErrorDatos, ValueError) as error:
+                    aviso.configure(text=str(error))
+                    return
+                ventana.destroy()
+                detalle.destroy()
+                self._recargar_historial(mantener_pagina=True)
+                self._estado(f"Pago de la operación #{numero} actualizado.", VERDE_HOVER)
+
+            self._boton(acciones, "Guardar corrección", guardar, principal=True, width=140).pack(side="left", padx=(0, 5))
+        elif pago:
+            self._texto(panel, f"{pago[0]} · {formatear_dinero(pago[1] - pago[2])}", 13, SUAVE).pack(anchor="w", padx=14)
+        acciones.pack(anchor="e", padx=14, pady=(3, 11))
+        self._boton(acciones, "Cerrar", cerrar, width=65).pack(side="left")
+        ventana.protocol("WM_DELETE_WINDOW", cerrar)
+        ventana.bind("<Escape>", lambda _: cerrar())
+        ventana.wait_visibility()
+        ventana.grab_set()
+        ventana.focus_set()
 
     def _mostrar_correcciones(self, id_venta, tarjeta, aviso):
         try:
@@ -1004,7 +1120,7 @@ class TiendaApp(ctk.CTk):
         if not destino:
             return
         try:
-            exportar_ventas_excel(destino, ventas, periodo=periodo, estado=estado, busqueda=busqueda)
+            exportar_ventas_excel(destino, ventas, periodo=periodo, estado=estado, busqueda=busqueda, pago=self.pago_historial.get())
         except ValueError as error:
             messagebox.showerror("Exportar Excel", str(error), parent=self)
         except OSError:
@@ -1053,6 +1169,7 @@ class TiendaApp(ctk.CTk):
         self.inventario.carrito.clear()
         self.inventario.leer_preferencias()
         self.estado_historial.set("Todas")
+        self.pago_historial.set("Todos")
         self.periodo_historial.set("Todo")
         self.buscar.set("")
         self.abrir("Historial")

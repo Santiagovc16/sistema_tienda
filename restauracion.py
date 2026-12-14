@@ -2,10 +2,11 @@ import json
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass, fields
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
-from gestor_ventas import ErrorDatos, ImporteVenta
+from cierre_caja import leer_resumen_caja
+from gestor_ventas import ErrorDatos, ImporteVenta, METODOS_PAGO
 
 TABLAS = (
     ("ventas", ("id", "fecha", "producto", "precio_centavos", "cantidad", "total_centavos"), (int, str, str, int, int, int)),
@@ -14,6 +15,11 @@ TABLAS = (
     ("ventas_eliminadas", ("venta_id", "fecha"), (int, str)),
     ("correcciones_venta", ("id", "venta_id", "fecha", "motivo", "anterior", "nueva"), (int, int, str, str, str, str)),
     ("ventas_lote", ("venta_id", "lote_id"), (int, int)),
+    ("pagos_venta", ("operacion_id", "metodo", "recibido", "cambio"), (int, str, int, int)),
+    ("correcciones_pago", ("id", "operacion_id", "fecha", "motivo", "anterior", "nuevo"), (int, int, str, str, str, str)),
+    ("bases_caja", ("dia", "monto"), (str, int)),
+    ("movimientos_caja", ("id", "dia", "fecha", "monto", "motivo"), (int, str, str, int, str)),
+    ("cierres_caja", ("id", "dia", "fecha", "efectivo_contado", "resumen"), (int, str, str, int, str)),
 )
 
 
@@ -50,6 +56,36 @@ def _validar_registros(tablas):
                 raise ValueError("Corrección inválida.")
     if any(venta not in ventas or lote not in ventas for venta, lote in datos["ventas_lote"]):
         raise ValueError("Referencia de operación ausente.")
+    for operacion, metodo, recibido, cambio in datos["pagos_venta"]:
+        if operacion not in ventas or metodo not in METODOS_PAGO or not 0 <= cambio < recibido:
+            raise ValueError("Pago inválido.")
+    for _, operacion, fecha, _, anterior, nuevo in datos["correcciones_pago"]:
+        if operacion not in ventas:
+            raise ValueError("Corrección de pago sin operación.")
+        datetime.fromisoformat(fecha)
+        previo = json.loads(anterior)
+        pagos = [json.loads(nuevo)] if previo is None else [previo, json.loads(nuevo)]
+        for pago in pagos:
+            if not isinstance(pago, list) or (
+                len(pago) != 3 or pago[0] not in METODOS_PAGO or type(pago[1]) is not int or type(pago[2]) is not int
+                or not 0 <= pago[2] < pago[1]
+            ):
+                raise ValueError("Corrección de pago inválida.")
+    for dia, monto in datos["bases_caja"]:
+        date.fromisoformat(dia)
+        if monto < 0:
+            raise ValueError("Base de caja inválida.")
+    for _, dia, fecha, monto, _ in datos["movimientos_caja"]:
+        date.fromisoformat(dia)
+        datetime.fromisoformat(fecha)
+        if monto == 0:
+            raise ValueError("Movimiento de caja inválido.")
+    for _, dia, fecha, contado, resumen in datos["cierres_caja"]:
+        date.fromisoformat(dia)
+        datetime.fromisoformat(fecha)
+        leer_resumen_caja(resumen)
+        if contado < 0:
+            raise ValueError("Cierre de caja inválido.")
 
 
 def leer_respaldo(archivo, actual):

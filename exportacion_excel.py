@@ -8,7 +8,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font
 from openpyxl.worksheet.table import Table, TableStyleInfo
 
-from gestor_ventas import formatear_dinero
+from gestor_ventas import PAGO_SIN_REGISTRAR, formatear_dinero
 
 FILA_ENCABEZADOS = 8
 MAX_FILAS = 1_048_576
@@ -16,7 +16,7 @@ MAX_NUMERO_EXACTO = 10**15 - 1
 FORMATO_MONEDA = '"$" #,##0.00;"-$" #,##0.00'
 FORMATO_FECHA = "dd/mm/yyyy hh:mm:ss"
 CARACTERES_INVALIDOS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
-ENCABEZADOS = ("Venta", "Fecha de registro", "Producto", "Precio unitario", "Cantidad", "Total", "Estado", "Cambio de estado")
+ENCABEZADOS = ("Venta", "Fecha de registro", "Producto", "Precio unitario", "Cantidad", "Total", "Estado", "Cambio de estado", "Medio de pago", "Operación")
 
 
 def _texto(celda, valor):
@@ -53,7 +53,7 @@ def _fecha(celda, valor):
         celda.number_format = FORMATO_FECHA
 
 
-def exportar_ventas_excel(destino, ventas, *, periodo, estado, busqueda):
+def exportar_ventas_excel(destino, ventas, *, periodo, estado, busqueda, pago="Todos"):
     """Guarda una copia de consulta sin modificar la base de datos."""
     if not ventas:
         raise ValueError("No hay ventas para exportar con estos filtros.")
@@ -69,12 +69,14 @@ def exportar_ventas_excel(destino, ventas, *, periodo, estado, busqueda):
     hoja.sheet_view.showGridLines = False
     hoja.sheet_properties.tabColor = "163249"
     hoja.freeze_panes = f"A{FILA_ENCABEZADOS + 1}"
-    for columna, ancho in zip("ABCDEFGH", (16, 23, 42, 23, 15, 23, 18, 23)):
+    for columna, ancho in zip("ABCDEFGHIJ", (16, 23, 42, 23, 15, 23, 18, 23, 18, 16)):
         hoja.column_dimensions[columna].width = ancho
 
     hoja["A2"] = "Historial de ventas"
     hoja["A2"].font = Font(name="Arial", color="163249", size=15, bold=True)
     contexto = f"Período · {periodo}    Estado · {estado}"
+    if pago != "Todos":
+        contexto += f"    Pago · {pago}"
     if busqueda:
         contexto += f"    Búsqueda · {busqueda}"
     _texto(hoja["A3"], contexto)
@@ -101,8 +103,10 @@ def exportar_ventas_excel(destino, ventas, *, periodo, estado, busqueda):
         _monto(hoja.cell(fila, 6), venta.total_centavos)
         _texto(hoja.cell(fila, 7), venta.estado)
         _fecha(hoja.cell(fila, 8), venta.eliminada_en or venta.anulada_en)
+        _texto(hoja.cell(fila, 9), venta.metodo_pago or PAGO_SIN_REGISTRAR)
+        _numero(hoja.cell(fila, 10), venta.lote_id or venta.id)
 
-    tabla = Table(displayName="VentasExportadas", ref=f"A{FILA_ENCABEZADOS}:H{hoja.max_row}")
+    tabla = Table(displayName="VentasExportadas", ref=f"A{FILA_ENCABEZADOS}:J{hoja.max_row}")
     tabla.tableStyleInfo = TableStyleInfo(name="TableStyleMedium2", showRowStripes=True)
     hoja.add_table(tabla)
 
