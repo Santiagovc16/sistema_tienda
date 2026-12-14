@@ -46,6 +46,10 @@ jobs:
           choco install innosetup --version=6.7.1 --yes --no-progress
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Ejecutar pruebas de calidad
+        shell: pwsh
+        run: python -m unittest discover -s tests -v
+
       - name: Compilar instalador
         shell: pwsh
         run: .\instalador\compilar.ps1 -Version $env:ETIQUETA.Substring(1)

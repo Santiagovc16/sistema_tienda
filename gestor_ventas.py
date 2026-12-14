@@ -4,20 +4,31 @@ import re
 import sqlite3
 import sys
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from hashlib import sha256
 from pathlib import Path
+from unicodedata import combining, normalize
 
 MAX_SQLITE = 2**63 - 1
 CARPETA_APP = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 BASE_PREDETERMINADA = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share") / "SistemaTienda" / "ventas.sqlite3"
 LEGADO_PREDETERMINADO = CARPETA_APP / "datos" / "ventas.json"
+CONSULTA_VENTAS = """
+    SELECT v.fecha, v.producto, v.precio_centavos, v.cantidad, v.total_centavos, v.id, a.fecha, a.motivo
+    FROM ventas v LEFT JOIN anulaciones a ON a.venta_id = v.id
+"""
 
 
 class ErrorDatos(RuntimeError):
     """Error al abrir, guardar o respaldar las ventas."""
+
+
+class ErrorCampo(ValueError):
+    def __init__(self, campo, mensaje):
+        super().__init__(mensaje)
+        self.campo = campo
 
 
 @dataclass(frozen=True)
@@ -27,6 +38,23 @@ class Venta:
     precio_centavos: int
     cantidad: int
     total_centavos: int
+    id: int | None = None
+    anulada_en: str | None = None
+    motivo_anulacion: str | None = None
+
+
+def texto_busqueda(valor):
+    descompuesto = normalize("NFKD", valor.casefold()).replace("n\u0303", "ñ")
+    return "".join(caracter for caracter in descompuesto if not combining(caracter))
+
+
+def nombre_producto(valor):
+    nombre = " ".join(valor.split()) if isinstance(valor, str) else ""
+    if not nombre:
+        raise ErrorCampo("producto", "Escribe el nombre del producto.")
+    if not nombre.isprintable() or not any(caracter.isalpha() for caracter in nombre):
+        raise ErrorCampo("producto", "Incluye al menos una letra, por ejemplo Café 500 g.")
+    return nombre
 
 
 def formatear_dinero(centavos):
@@ -38,31 +66,43 @@ def formatear_dinero(centavos):
 
 def precio_en_centavos(valor):
     texto = str(valor).strip()
+    if not texto:
+        raise ErrorCampo("precio", "Escribe el precio unitario.")
+    if re.fullmatch(r"-[0-9.,]+", texto):
+        raise ErrorCampo("precio", "El precio debe ser mayor que cero.")
     if re.fullmatch(r"(?:[0-9]{1,3}(?:\.[0-9]{3})+|[0-9]+)(?:,[0-9]{1,2})?", texto):
         texto = texto.replace(".", "").replace(",", ".")
     elif not re.fullmatch(r"[0-9]+\.[0-9]{1,2}", texto):
-        raise ValueError("Escribe un precio válido, por ejemplo 12.500,00.")
+        raise ErrorCampo("precio", "Usa números y hasta dos decimales. Ejemplo 12.500,50.")
 
     precio = Decimal(texto)
-    if not 0 < precio <= Decimal(MAX_SQLITE) / 100:
-        raise ValueError("El precio debe ser positivo y estar dentro del rango admitido.")
+    if precio <= 0:
+        raise ErrorCampo("precio", "El precio debe ser mayor que cero.")
+    if precio > Decimal(MAX_SQLITE) / 100:
+        raise ErrorCampo("precio", "El precio supera el monto admitido.")
     return int(precio * 100)
 
 
 def cantidad_entera(valor):
     texto = str(valor).strip()
-    if not re.fullmatch(r"[0-9]+", texto) or len(texto.lstrip("0")) > len(str(MAX_SQLITE)):
-        raise ValueError("Escribe una cantidad entera mayor que cero.")
+    if not texto:
+        raise ErrorCampo("cantidad", "Escribe la cantidad de unidades.")
+    if not re.fullmatch(r"[0-9]+", texto):
+        raise ErrorCampo("cantidad", "Escribe un número entero positivo, por ejemplo 3.")
+    if len(texto.lstrip("0")) > len(str(MAX_SQLITE)):
+        raise ErrorCampo("cantidad", "La cantidad supera el máximo admitido.")
     cantidad = int(texto.lstrip("0") or "0")
-    if not 0 < cantidad <= MAX_SQLITE:
-        raise ValueError("La cantidad debe ser positiva y estar dentro del rango admitido.")
+    if cantidad == 0:
+        raise ErrorCampo("cantidad", "La cantidad debe ser mayor que cero.")
+    if cantidad > MAX_SQLITE:
+        raise ErrorCampo("cantidad", "La cantidad supera el máximo admitido.")
     return cantidad
 
 
 def _multiplicar_monto(unitario, unidades):
     total = unitario * unidades
     if total > MAX_SQLITE:
-        raise ValueError("El total supera el monto admitido por el sistema.")
+        raise ErrorCampo("cantidad", "El total es demasiado alto. Revisa la cantidad y el precio.")
     return total
 
 
@@ -78,6 +118,37 @@ def preparar_venta(fecha, producto, precio, cantidad):
     unidades = cantidad_entera(cantidad)
     fecha_texto = fecha.isoformat(sep=" ", timespec="seconds")
     return Venta(fecha_texto, nombre, unitario, unidades, _multiplicar_monto(unitario, unidades))
+
+
+def avisos_venta(precio_centavos, unidades, precio_anterior=None):
+    avisos = []
+    if unidades >= 100:
+        avisos.append(("cantidad", f"Estás registrando {unidades} unidades."))
+    if precio_anterior and (precio_centavos >= precio_anterior * 2 or precio_centavos * 2 <= precio_anterior):
+        avisos.append(("precio", f"El último precio de este producto fue {formatear_dinero(precio_anterior)}."))
+    if precio_centavos * unidades >= 500_000_000:
+        avisos.append(("precio", "El total de la venta supera o alcanza los $ 5.000.000,00."))
+    return avisos
+
+
+def formatear_fecha(fecha):
+    return datetime.fromisoformat(fecha).strftime("%d/%m/%Y %H:%M")
+
+
+def comprobante_venta(venta):
+    lineas = [
+        "Sistema Tienda · Comprobante interno",
+        f"Venta #{venta.id}",
+        f"Fecha · {formatear_fecha(venta.fecha)}",
+        f"Producto · {venta.producto}",
+        f"Precio unitario · {formatear_dinero(venta.precio_centavos)}",
+        f"Cantidad · {venta.cantidad}",
+        f"Total · {formatear_dinero(venta.total_centavos)}",
+        f"Estado · {'Anulada' if venta.anulada_en else 'Vigente'}",
+    ]
+    if venta.anulada_en:
+        lineas.extend((f"Fecha de anulación · {formatear_fecha(venta.anulada_en)}", f"Motivo · {venta.motivo_anulacion}"))
+    return "\n".join(lineas)
 
 
 def _dinero_anterior(valor):
@@ -109,6 +180,11 @@ class GestorVentas:
                     CREATE TABLE IF NOT EXISTS configuracion (
                         clave TEXT PRIMARY KEY
                     );
+                    CREATE TABLE IF NOT EXISTS anulaciones (
+                        venta_id INTEGER PRIMARY KEY REFERENCES ventas(id),
+                        fecha TEXT NOT NULL,
+                        motivo TEXT NOT NULL
+                    );
                     """
                 )
                 if legado is not None:
@@ -117,7 +193,9 @@ class GestorVentas:
             raise ErrorDatos(f"No se pudo abrir el archivo de ventas.\n{self.archivo}") from error
 
     def _conectar(self):
-        return sqlite3.connect(self.archivo, timeout=5)
+        conexion = sqlite3.connect(self.archivo, timeout=5)
+        conexion.execute("PRAGMA foreign_keys = ON")
+        return conexion
 
     def _migrar_json(self, conexion, legado):
         if not legado.is_file():
@@ -158,19 +236,62 @@ class GestorVentas:
 
     @staticmethod
     def _insertar(conexion, venta):
-        conexion.execute(
+        registro = conexion.execute(
             "INSERT INTO ventas (fecha, producto, precio_centavos, cantidad, total_centavos) VALUES (?, ?, ?, ?, ?)",
             (venta.fecha, venta.producto, venta.precio_centavos, venta.cantidad, venta.total_centavos),
         )
+        return registro.lastrowid
 
     def registrar_venta(self, producto, precio, cantidad):
-        venta = preparar_venta(datetime.now(), producto, precio, cantidad)
+        venta = preparar_venta(datetime.now(), nombre_producto(producto), precio, cantidad)
         try:
             with closing(self._conectar()) as conexion, conexion:
-                self._insertar(conexion, venta)
+                id_venta = self._insertar(conexion, venta)
         except sqlite3.Error as error:
             raise ErrorDatos("No se pudo guardar la venta. Tus datos siguen en el formulario.") from error
-        return venta
+        return replace(venta, id=id_venta)
+
+    def anular_venta(self, id_venta, motivo):
+        motivo = " ".join(motivo.split()) if isinstance(motivo, str) else ""
+        if not motivo.isprintable() or not any(caracter.isalpha() for caracter in motivo):
+            raise ErrorCampo("motivo", "Escribe un motivo, por ejemplo Cantidad equivocada.")
+        fecha = datetime.now().isoformat(sep=" ", timespec="seconds")
+        try:
+            with closing(self._conectar()) as conexion, conexion:
+                registro = conexion.execute(
+                    """
+                    INSERT INTO anulaciones (venta_id, fecha, motivo)
+                    SELECT id, ?, ? FROM ventas WHERE id = ?
+                    ON CONFLICT (venta_id) DO NOTHING
+                    """,
+                    (fecha, motivo, id_venta),
+                )
+                if not registro.rowcount:
+                    raise ErrorDatos("No se pudo anular. Verifica si la venta ya está anulada.")
+        except sqlite3.Error as error:
+            raise ErrorDatos("No se pudo guardar la anulación. Inténtalo de nuevo.") from error
+
+    def precios_recientes(self):
+        try:
+            with closing(self._conectar()) as conexion:
+                filas = conexion.execute(
+                    """
+                    WITH ordenadas AS (
+                        SELECT v.producto, v.precio_centavos, v.fecha, v.id,
+                               ROW_NUMBER() OVER (PARTITION BY v.producto ORDER BY v.fecha DESC, v.id DESC) AS orden
+                        FROM ventas v LEFT JOIN anulaciones a ON a.venta_id = v.id
+                        WHERE a.venta_id IS NULL AND v.precio_centavos > 0
+                    )
+                    SELECT producto, precio_centavos FROM ordenadas WHERE orden = 1 ORDER BY fecha DESC, id DESC
+                    """
+                )
+                precios = {}
+                for nombre, precio in filas:
+                    if nombre.isprintable() and any(caracter.isalpha() for caracter in nombre):
+                        precios.setdefault(texto_busqueda(nombre), (nombre, precio))
+                return precios
+        except sqlite3.Error as error:
+            raise ErrorDatos("No se pudieron consultar los últimos precios.") from error
 
     def importar_ventas(self, ventas):
         if not ventas:
@@ -191,26 +312,39 @@ class GestorVentas:
             raise ErrorDatos("No se pudo completar la importación. Vuelve a intentarlo.") from error
         return True
 
-    def consultar(self, desde=None, hasta=None):
+    def consultar(self, desde=None, hasta=None, *, solo_vigentes=False):
         condiciones = []
         parametros = []
         if desde:
-            condiciones.append("fecha >= ?")
+            condiciones.append("v.fecha >= ?")
             parametros.append(desde.isoformat())
         if hasta and hasta < date.max:
-            condiciones.append("fecha < ?")
+            condiciones.append("v.fecha < ?")
             parametros.append((hasta + timedelta(days=1)).isoformat())
 
-        consulta = "SELECT fecha, producto, precio_centavos, cantidad, total_centavos FROM ventas"
+        if solo_vigentes:
+            condiciones.append("a.venta_id IS NULL")
+
+        consulta = CONSULTA_VENTAS
         if condiciones:
             consulta += " WHERE " + " AND ".join(condiciones)
-        consulta += " ORDER BY fecha DESC, id DESC"
+        consulta += " ORDER BY v.fecha DESC, v.id DESC"
 
         try:
             with closing(self._conectar()) as conexion:
                 return [Venta(*fila) for fila in conexion.execute(consulta, parametros)]
         except sqlite3.Error as error:
             raise ErrorDatos("No se pudo leer el historial de ventas.") from error
+
+    def obtener_venta(self, id_venta):
+        try:
+            with closing(self._conectar()) as conexion:
+                fila = conexion.execute(CONSULTA_VENTAS + " WHERE v.id = ?", (id_venta,)).fetchone()
+        except sqlite3.Error as error:
+            raise ErrorDatos("No se pudo consultar el detalle de la venta.") from error
+        if fila is None:
+            raise ErrorDatos("La venta ya no está disponible.")
+        return Venta(*fila)
 
     def respaldar(self, archivo):
         destino = Path(archivo)
